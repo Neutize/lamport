@@ -25,6 +25,7 @@ fn dense_and_moe_totals_are_exact() {
         ("llama-3.1-70b", 141_107_412_992),
         // Single safetensors file, with no separate output weight for the tied head.
         ("qwen3-0.6b-base", 1_192_099_840),
+        ("qwen3-1.7b-base", 3_441_149_952),
         ("qwen3-30b-a3b", 61_064_245_248),
         ("qwen3-32b", 65_524_246_528),
         ("qwen3-235b-a22b", 470_187_269_120),

@@ -10,6 +10,7 @@ without network access. Each directory name is the model name used by Lamport.
 | `llama-3.2-3b` | `unsloth/Llama-3.2-3B-Instruct` (mirror of `meta-llama/Llama-3.2-3B-Instruct`, gated; tied embeddings; as 1B) | `006f5dcd1393c3add266de40994ba96225e9689d` | 6,425,499,648 |
 | `llama-3.1-70b` | `unsloth/Meta-Llama-3.1-70B-Instruct` (mirror of `meta-llama/Llama-3.1-70B-Instruct`) | `1fdd0a465a29664d155aee8a9f77c55a65cc8d5f` | 141,107,412,992 |
 | `qwen3-0.6b-base` | `Qwen/Qwen3-0.6B-Base` (tied embeddings) | `da87bfb608c14b7cf20ba1ce41287e8de496c0cd` | 1,192,099,840 |
+| `qwen3-1.7b-base` | `Qwen/Qwen3-1.7B-Base` (tied embeddings) | `ea980cb0a6c2ae4b936e82123acc929f1cec04c1` | 3,441,149,952 |
 | `qwen3-30b-a3b` | `Qwen/Qwen3-30B-A3B` | `ad44e777bcd18fa416d9da3bd8f70d33ebb85d39` | 61,064,245,248 |
 | `qwen3-32b` | `Qwen/Qwen3-32B` | `9216db5781bf21249d130ec9da846c4624c16137` | 65,524,246,528 |
 | `qwen3-235b-a22b` | `Qwen/Qwen3-235B-A22B-Instruct-2507` (`qwen3_moe`; Qwen3-30B-A3B's architecture at 94 layers, hidden 4096, 64 query / 4 KV heads, 128 experts top 8) | `ac9c66cc9b46af7306746a9250f23d47083d689e` | 470,187,269,120 |
