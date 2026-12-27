@@ -43,6 +43,7 @@ All three are machine parameters that published results pin down.
 |---|---|---|---|
 | `inferencemax.yaml` (downloaded) | SemiAnalysis InferenceMAX (InferenceX) public API, 39 benchmark runs (2026-12-17) | **fit** | 1,184 TPOT (vLLM, SGLang, TensorRT-LLM) |
 | `sglang.yaml` | SGLang Cookbook (`sgl-project/sglang`, Apache-2.0) & LMSYS blog, 9 pages | **fit** (SGLang) | 163 (B200, H200, MI300X, A100, H100; 10 models) |
+| `serveroofline-test.yaml` | [ServeRoofline-Bench](https://huggingface.co/datasets/ymoslem/ServeRoofline-Bench/tree/871a1817bfd58ad8d9c1c14522ca8163c10472af), batch 5 | validation only | 12 (SGLang, one H100 SXM, 3 models) |
 | `nim.yaml` | NVIDIA NIM benchmarking page | validation only | 438 |
 | `amd.yaml` | AMD ROCm blog, *LLM Inference* (static-batch latency) | validation only | 32 |
 
@@ -178,6 +179,36 @@ Combining `inferencemax.yaml` (DeepSeek-R1) with `sglang.yaml` (SGLang Cookbook)
 - On stage-2 TTFT (concurrency ≤ 16), prefill efficiency did not beat the overhead-only baseline on both held-out tests for H200 (`n=12`, held-out run 47% vs 42%, held-out model 47% vs 50%, serving overhead 41 ms) or MI300X (`n=21`, held-out run 45% vs 37%, held-out model 51% vs 54%, serving overhead 70 ms), so prefill stays at the model default there. On B200 (`n=29` with the Qwen3-235B-A22B points; was `n=23`, 41% vs 48% and 76% vs 76%) it now does on both (held-out run 44% vs 48%, held-out model 48% vs 59%), so the B200 SGLang calibration ships prefill efficiency 0.14 [0.07, 0.28] with a 104 ms serving overhead. TTFT error stays large either way.
 - On MI325X, withholding both Qwen3.5 precisions gives 30.3% median TPOT error on 30 points (71.5% uncalibrated). Withholding DeepSeek-R1 gives 22.9% on 15 points (66.0% uncalibrated). The pooled median weights Qwen twice as heavily. Across the 27 low-concurrency TTFT points, the prefill fit beats overhead alone by run (56.6% vs 59.9%) and by model (63.1% vs 72.7%). It also passes the TPOT guard (19.0% in sample including prefill). TTFT errors remain large even with that fit.
 - On MI355X, holding out both Qwen3.5 precisions together gives 10.8% median TPOT error across 38 points (57.4% uncalibrated). Holding out DeepSeek-R1 gives 22.7% across 17 points (50.9% uncalibrated). These are only two model folds. Qwen3.5 dominates the pooled median and its 90th percentile is still 52.7%. The 27 low-concurrency TTFT points favour a fitted prefill efficiency by run (47.8% vs 50.3% for overhead alone) but lose by model (61.1% vs 56.6%), so prefill stays at the default.
+
+#### SGLang on a single H100 SXM, external check
+
+[ServeRoofline-Bench](https://arxiv.org/abs/2612.25078) by Yasmin Moslem and John D. Kelleher ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) reserves these runs for testing. The file above selects and aggregates their measurements. Keep it out of training. Use `h100x8-nvlink` at TP1 for the SXM device parameters. The replay checks that reducing the node to one GPU leaves every prediction unchanged.
+
+Of 28 measured cold-cache SGLang 0.5.22 runs, seven use Qwen3-8B without a matching Lamport model file. For the remaining 21, screen before comparing TPOT. Require `C × max(input + output)` to fit in the reported KV pool and all `C` client streams to overlap for more than half the time with any stream decoding. Count each stream from first token to completion. Nine runs fail both tests. For example, the Qwen3-32B 8k/1k run at client concurrency 64 peaks at three overlapping decodes.
+
+The 12 retained runs cover 1,064 requests with no radix cache or speculative decoding. The logs give BF16 KV and automatic weight dtype. BF16 weights are inferred from the checkpoints and [SGLang's dtype selection](https://github.com/sgl-project/sglang/blob/baa9befa381511cd4d56f83980951e5a45fffc6d/python/sglang/srt/configs/model_config.py#L2172-L2213). The revisions in the notes come from benchmark metadata. The engine does not independently confirm the commits. For each run use rounded mean input and output lengths and median request TPOT, computed as `(latency − TTFT) / (output tokens − 1)`. Chunk counts would give a different denominator for 381 requests.
+
+Fit `bw, hop, c0` on just the two existing LMSYS H100 gpt-oss-120b throughput points. The source and all three test models are unseen. Median absolute relative error of median TPOT, weighting each run equally:
+
+| Test slice | Runs | Default | LMSYS fit |
+|---|---:|---:|---:|
+| All | 12 | 22.78% | 14.13% |
+| Client concurrency 1 | 3 | 18.92% | 16.11% |
+| Gemma 4 26B-A4B | 3 | 41.78% | 12.14% |
+| Llama 3.1 8B | 6 | 22.55% | 26.88% |
+| Qwen3-32B | 3 | 22.22% | 10.73% |
+
+Client overlap cannot establish the scheduler's batch size. Treat the concurrent rows as conditional and the three single-stream runs as the control. Only `c0` is identified. With one training model and a regression on Llama, this fit stays unshipped.
+
+```sh
+uv run python experiments/public_calibration/serveroofline.py
+```
+
+For the optional raw-data check, mirror `runs/test.parquet`, `requests/test.parquet` and `metadata/server_{110,111,112}/{settings,resolved_settings}.txt` under `$DATA` from the pinned dataset above. This regenerates and compares every point without fitting or changing the fixture.
+
+```sh
+uv run --no-project --with duckdb==2.0.1 python experiments/public_calibration/verify_serveroofline.py "$DATA"
+```
 
 ### TensorRT-LLM
 
