@@ -1046,10 +1046,15 @@ impl CostModel<'_> {
             // HiGHS maintains a scheduler per thread. Never queue a search
             // behind another caller or multiply helper pools across callers.
             static WINDOW: std::sync::Mutex<()> = std::sync::Mutex::new(());
-            // One caller and at most two neighbours bound memory and speculative work.
+            // Aggregated HAL placements are small independent problems. Let at most
+            // three helpers share the same permit on hosts with spare CPUs. Keep
+            // the original two-neighbour window for whole-layer placements and
+            // for machines that can exceed the five-path aggregation limit.
+            let stage_workers = mode == Mode::Hal && self.mv.num_paths() <= 5;
             let workers = if n > 1 && prune && space.stages == Stages::Rebalanced && tie_band > 0.0
             {
-                std::thread::available_parallelism().map_or(0, |n| (n.get() - 1).min(2))
+                std::thread::available_parallelism()
+                    .map_or(0, |n| (n.get() - 1).min(if stage_workers { 3 } else { 2 }))
             } else {
                 0
             };
@@ -1110,11 +1115,42 @@ impl CostModel<'_> {
                         let limit = (estimate * (1.0 + tie_band)).min(inc.unwrap_or(f64::INFINITY));
                         window.fill(scope, &WINDOW, splits.as_slice(), limit, tie_band);
                     }
-                    let mut stage_cache = StageMilpCache::new();
-                    let result = if let Some(p) = ready {
-                        Ok(Some(p))
+                    let mut stage_cache;
+                    let result = if let Some(job) = ready {
+                        stage_cache = if stage_workers {
+                            job.stages
+                        } else {
+                            StageMilpCache::new()
+                        };
+                        Ok(Some(job.placed))
                     } else {
-                        ctx.place_for_stages_cached(&plan, &gst, &mut stage_cache)
+                        stage_cache = StageMilpCache::new();
+                        // Borrow only unoccupied slots. Keep the permit until the
+                        // final stage helper has joined. Other callers stay serial.
+                        let spare = if stage_workers
+                            && workers > 0
+                            && plan.pp > 1
+                            && window.permit.is_none()
+                        {
+                            WINDOW.try_lock().ok()
+                        } else {
+                            None
+                        };
+                        let idle = if stage_workers && (spare.is_some() || window.permit.is_some())
+                        {
+                            workers
+                                - window
+                                    .ready
+                                    .iter()
+                                    .filter(|(_, j)| !j.is_finished())
+                                    .count()
+                        } else {
+                            0
+                        };
+                        ctx.prime_stages(&even_sizes, &mut stage_cache, idle)
+                            .and_then(|()| {
+                                ctx.place_for_stages_cached(&plan, &gst, &mut stage_cache)
+                            })
                     };
                     let r = match result {
                         Ok(r) => r,
@@ -1193,6 +1229,13 @@ impl CostModel<'_> {
     }
 }
 
+// A job is consumed by its own split only. Preserve the stage solutions
+// that a serial placement would have handed to rebalance for that split.
+struct Prepared {
+    placed: Placed,
+    stages: StageMilpCache,
+}
+
 /// Initial placements only. The LP decides whether to schedule work ahead
 /// of the caller, never whether to discard a candidate. In particular, an
 /// even-stage LP need not bound the rebalanced plan.
@@ -1202,11 +1245,11 @@ struct Lookahead<'s, 'a> {
     mode: Mode,
     workers: usize,
     permit: Option<std::sync::MutexGuard<'s, ()>>,
-    ready: std::collections::VecDeque<(usize, std::thread::ScopedJoinHandle<'s, Option<Placed>>)>,
+    ready: std::collections::VecDeque<(usize, std::thread::ScopedJoinHandle<'s, Option<Prepared>>)>,
 }
 
 impl<'s> Lookahead<'s, '_> {
-    fn advance(&mut self, remaining: usize) -> Option<Placed> {
+    fn advance(&mut self, remaining: usize) -> Option<Prepared> {
         let &(key, _) = self.ready.front()?;
         if key != remaining {
             return None;
@@ -1267,7 +1310,11 @@ impl<'s> Lookahead<'s, '_> {
             limit = limit.min(lp * (1.0 + tie_band));
             let plan = next.clone();
             let Ok(job) = std::thread::Builder::new().spawn_scoped(scope, move || {
-                ctx.place_for_stages(&plan, &gst).ok().flatten()
+                let mut stages = StageMilpCache::new();
+                let placed = ctx
+                    .place_for_stages_cached(&plan, &gst, &mut stages)
+                    .ok()??;
+                Some(Prepared { placed, stages })
             }) else {
                 break;
             };
@@ -1762,7 +1809,9 @@ mod tests {
             assert_eq!(window.ready.len(), 1);
             assert!(gate.try_lock().is_err());
             assert!(window.advance(1).is_none());
-            let actual = window.advance(0).expect("worker placed the second split");
+            let job = window.advance(0).expect("worker placed the second split");
+            assert!(!job.stages.is_empty());
+            let actual = job.placed;
             assert!(window.ready.is_empty());
             assert!(gate.try_lock().is_ok());
             assert_eq!(actual.plan, expected.plan);
