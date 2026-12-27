@@ -1,0 +1,36 @@
+# Challenge 8 only. Start at the five-plane design point so that the inverse
+# search probes prices at this stack height. Reuse the latencies, efficiency,
+# host, capabilities and placement rules from machines/fractile-like.yaml.
+# Keep 8 MiB and 3 TB/s of SRAM fixed. The sole compute path is BF16.
+# Reconstruct from machines/fractile-like.yaml in test_silicon_n7_five_plane.py.
+# Five rows of 32 banks on shared pins give 400 MiB per channel.
+# Per cluster, three 96 x 112 arrays at 1.05 GHz issue two ops per MAC.
+# No speedup from stacking and no native FP8 compute. See n7_five_plane.md.
+schema: machine-v1
+name: n7-five-plane
+description: "Fixed five-plane stack and ring for the Challenge 8 inverse search."
+cost_kind: layerwise
+device_count: 8
+source: {ref: "Hypothetical design. See silicon/n7-five-plane.yaml for the price inputs.", confidence: assumed}
+device:
+  paths:
+    - {id: sram, read_bytes_per_s: 3TB/s, latency_ns: 5}
+    - {id: stack, read_bytes_per_s: 1875GB/s, latency_ns: 100}
+    - {id: host_link, read_bytes_per_s: 64GB/s, write_bytes_per_s: 64GB/s, duplex: full, latency_ns: 1000, via: [host_dram]}
+  tiers:
+    - {name: sram, kind: sram, path: sram, capacity_bytes: 8388608, kv_formats: [bf16, fp8], uses: [weights, kv, scratch]}
+    - {name: stacked_dram, kind: stacked_dram, path: stack, capacity_bytes: 12582912000, kv_formats: [bf16, fp8], uses: [weights, kv, scratch]}
+    - {name: host, kind: host, path: host_link, capacity_bytes: 128GB, kv_formats: [bf16, fp8], uses: [weights, kv]}
+  compute:
+    peak_flops_per_s: {bf16: 135.4752e12}
+    efficiency: {decode: 0.7, prefill: 0.75, attention: 0.6}
+topology:
+  - {level: card, devices: 8, bytes_per_s: 112GB/s, hop_ns: 200}
+  - {level: node, devices: 1, bytes_per_s: 70GB/s, hop_ns: 1000}
+shared_nodes:
+  - {id: host_dram, bytes_per_s: 307.2GB/s, devices: all}
+capabilities:
+  hal_level: 0
+  decode_from_host: false
+vendor_rules:
+  - {rule: "none published; baseline B1 uses the even-split rule", source: "no public material"}
