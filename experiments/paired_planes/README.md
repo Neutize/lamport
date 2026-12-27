@@ -2,6 +2,10 @@
 
 [Machine](machine.yaml) · [Silicon inputs](../../silicon/n7-paired-planes.yaml) · [Sizing result](sizing.json) · [Physical replay](replay.py) · [Tests](../../tests/python/test_n7_paired_planes.py)
 
+The [four-device fold](FOLD.md) carries this layout to three planes
+per device and reduces the card price to **$438.13 at 9.8322 ms/token**.
+This page records the eight-device control and the shared mapping.
+
 **$499.04 for eight devices at 9.2102 ms/token** in the Challenge 8
 engine. The second design at this price takes 8.8958 ms. Both use
 Llama-3.1-70B, FP8 weights and KV, BF16 compute, batch 32, context

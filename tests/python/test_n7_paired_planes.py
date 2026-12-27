@@ -24,13 +24,15 @@ WIDE = 6 * 96 * 128 * 2 * 1.05e9
 AREA = 9.288**2
 
 
-def _step(m: dict[str, Any], context: int = 4096, *, force_stack: bool = False) -> dict[str, Any]:
+def _step(
+    m: dict[str, Any], context: int = 4096, *, force_stack: bool = False, expected_dp: int = 1
+) -> dict[str, Any]:
     engine = _core.CostModel.from_machine_json(str(MODEL), json.dumps(m))
     req = json.dumps(dict(weight_format="fp8", kv_format="fp8", compute_format="bf16"))
     state = json.dumps({"contexts": [float(context)] * 32})
     result = json.loads(engine.search(req, state, m["device_count"], [1], "engine"))["best"]
     p = result["plan"]
-    assert (p["tp"], p["dp"], p["pp"]) == (m["device_count"], 1, 1)
+    assert (p["tp"], p["dp"], p["pp"]) == (m["device_count"] // expected_dp, expected_dp, 1)
     assert p["weight_format"] == p["kv_format"] == "fp8"
     assert p["compute_format"] == "bf16" and p["groups_in_flight"] == 1
     step = result["step"]
@@ -142,3 +144,113 @@ def test_paired_plane_packing_and_margin() -> None:
     d = sizing.vary(d, "level.card.bytes_per_s", 112e9 * 0.9)
     assert _step(sizing.vary(d, "peak.bf16", 0.9 * PEAK))["tpot"] > 0.010
     assert _step(sizing.vary(d, "peak.bf16", 0.9 * WIDE))["tpot"] < 0.010
+
+
+FOLD_PRICES = ROOT / "silicon/n7-folded-pairs.yaml"
+FOLD_PEAK = 12 * 96 * 96 * 2 * 1.05e9
+
+
+def test_folded_bijection() -> None:
+    f = runpy.run_path(str(HERE / "fold.py"))
+    assert sorted(f["FOLD"]) == sorted(f["TRANSPOSE"]) == list(range(78))
+    assert f["worst_extra"](f["FOLD"]) == 1
+    assert f["worst_extra"](f["TRANSPOSE"]) == 5
+    # Exercise both row endpoints and all in-row coordinates, including the two spills.
+    for row, c, i in itertools.product((0, 1279), range(60), range(78)):
+        page = (c // 30) * 2995200 + (78 * row + i) * 30 + c % 30
+        bus, z, bank, r = f["locate"](page)
+        assert (bus, r) == (c, row)
+        assert 0 <= z < 3 and 0 <= bank < 52 and bank % 2 == 0
+        assert f["inverse"](c, z, bank, row) == f["inverse"](c, z, bank + 1, row) == page
+    assert f["touches"](0, 30, 32) == (180, 360, 180)
+
+
+def test_folded_cost() -> None:
+    f = runpy.run_path(str(HERE / "fold.py"))
+    assert f["layout"](590) == (3596, 15, 59, 67, 14)
+    assert BANK * 8 <= 59 * 67 * 590 * 9
+    assert 4 * 59 * 14 - 3 * 1024 == 232
+    m = machine.load(HERE / "folded.yaml").data
+    book = load_silicon(FOLD_PRICES)
+    assert book.stacked_layers(m) == pytest.approx((3, 60 * (24 + 28) * BANK))
+    paths = {row["id"]: row["read_bytes_per_s"] for row in m["device"]["paths"]}
+    assert paths["stack"] == 60 * 62.5e9 < 60 * 1024 * 0.5e9 / 8
+    assert paths["sram"] > 12 * (96 + 112) * 2 * 1.05e9
+    assert paths["host_link"] == 14e9
+    area = book.area_mm2(m)
+    assert area["links"] == pytest.approx(17 * 0.63)
+    assert area["memory_interface"] == pytest.approx(2 * 10.04)
+    assert sum(area.values()) == pytest.approx(116.27690048)
+    footprint = (3596 * 0.003) ** 2
+    assert 0.104 < footprint - sum(area.values()) < 0.105
+    assert book.static_w == math.ceil(footprint * 55 / 4) / 100
+    for width in (96, 104, 112):
+        d = sizing.vary(m, "peak.bf16", FOLD_PEAK * width / 96)
+        actual = max(footprint, sum(book.area_mm2(d).values()))
+        assert book.breakdown(d)["area_mm2"] == pytest.approx(actual)
+        assert f["bill"](actual) == pytest.approx((book.bonded_sites(actual), book.cost(d)))
+    assert f["bill"](footprint) == pytest.approx((488, 438.132248576))
+    assert f["bill"](footprint, 4988, layers=4)[1] == pytest.approx(498.351143)
+    assert f["bill"](footprint, 4988, layers=4, independent=True)[1] == pytest.approx(705.017974)
+    assert f["layout"](531, fixed_grid=True)[0] == 3780
+    assert f["bill"](footprint, independent=True)[1] == pytest.approx(551.613844)
+
+
+def test_folded_grid() -> None:
+    saved = json.loads((HERE / "folded.json").read_bytes())
+    assert saved["prices_sha256"] == hashlib.sha256(FOLD_PRICES.read_bytes()).hexdigest()
+    assert saved["grids"] == [[2, 4, 8], [FOLD_PEAK * w / 96 for w in (80, 88, 96, 104, 112)]]
+    m = machine.load(HERE / "folded.yaml").data
+    book = load_silicon(FOLD_PRICES)
+    measured = {}
+    for count, peak in itertools.product(*saved["grids"]):
+        d = sizing.vary(sizing.vary(m, "level.card.devices", int(count)), "peak.bf16", peak)
+        assert not book.excluded(d)
+        # At the slowest eight-device point the planner chooses two TP4 replicas.
+        replicas = 2 if count == 8 and peak == saved["grids"][1][0] else 1
+        step = _step(d, expected_dp=replicas)
+        assert (step["capacity_used"]["host"] > 0) == (count == 2)
+        measured[count, peak] = book.cost(d), step["tpot"]
+    assert len(measured) == 15
+    for sample in saved["points"]:
+        assert measured[tuple(sample["values"])] == pytest.approx(
+            (sample["cost"], sample["tpot_s"]), rel=1e-9
+        )
+    (target,) = saved["results"]
+    assert target["tpot_target_s"] == pytest.approx(0.010)
+    eligible = [(cost, t, key) for key, (cost, t) in measured.items() if t <= 0.010]
+    assert len(eligible) == 8
+    cost, time, key = min(eligible)
+    best = target["best"]
+    assert best["values"] == list(key) == [4, FOLD_PEAK]
+    assert (best["cost"], best["tpot_s"]) == pytest.approx((cost, time), rel=1e-9)
+
+
+def test_folded_margin() -> None:
+    m = machine.load(HERE / "folded.yaml").data
+    pages = runpy.run_path(str(HERE / "fold.py"))["budget"]()
+    assert pages == (5617216, 44044, 29620)
+    assert sum(pages) * 4096 == 3 * 60 * 52 * BANK * 95 // 100
+    stack = _step(m, force_stack=True)
+    assert stack["capacity_used"] == {"stacked_dram": 4096 * pages[0], "host": 0, "sram": 0}
+    assert stack["tpot"] == pytest.approx(_step(m)["tpot"], rel=1e-9)
+    assert _step(m, 4326, force_stack=True)["capacity_used"]["host"] == 0
+    assert _step(m, 4332)["capacity_used"]["host"] == 0
+    assert _step(m, 4333)["capacity_used"]["host"] > 0
+
+    # Stress realized rates on already purchased hardware. Do not reprice.
+    def slow(width: int, factor: float) -> float:
+        d = sizing.vary(m, "tier.stacked_dram.read_bytes_per_s", 3.75e12 * factor)
+        d = sizing.vary(d, "level.card.bytes_per_s", 112e9 * factor)
+        d = sizing.vary(d, "peak.bf16", FOLD_PEAK * width / 96 * factor)
+        return float(_step(d)["tpot"])
+
+    for width, times in (
+        (96, (10.0073, 10.7856)),
+        (104, (9.4220, 10.1482)),
+        (112, (8.9203, 9.6020)),
+    ):
+        assert [1000 * slow(width, v) for v in (0.98, 0.90)] == pytest.approx(times, abs=5e-5)
+    assert slow(96, 0.98) > 0.010 > slow(96, 0.985)
+    assert slow(104, 0.90) > 0.010 > slow(104, 0.95)
+    assert slow(112, 0.85) > 0.010 > slow(112, 0.90)
