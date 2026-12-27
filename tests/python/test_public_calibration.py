@@ -418,86 +418,38 @@ def test_qwen3_2xh100_guide_commands(capsys: pytest.CaptureFixture[str], tmp_pat
     serve.validate(tied_ep)
 
 
-@pytest.mark.parametrize(
-    ("stem", "model", "version", "tp", "ep", "inputs", "outputs", "tpot_ms", "ttft_ms", "tok_s"),
-    [
-        (
-            "q235-01",
-            "qwen3-235b-a22b",
-            "0.5.5.post1",
-            8,
-            False,
-            217_393,
-            196_763,
-            235.10,
-            15_483.85,
-            2202.21,
-        ),
-        (
-            "glm45air-01",
-            "glm-4.5-air",
-            "0.5.4.post2",
-            4,
-            False,
-            214_465,
-            199_873,
-            328.21,
-            14_625.90,
-            2971.88,
-        ),
-        (
-            "glm45air-02",
-            "glm-4.5-air",
-            "0.5.4.post2",
-            4,
-            True,
-            214_465,
-            199_904,
-            309.31,
-            8321.65,
-            3013.15,
-        ),
-    ],
-)
-def test_gpustack_a100_workload(
-    stem: str,
-    model: str,
-    version: str,
-    tp: int,
-    ep: bool,
-    inputs: int,
-    outputs: int,
-    tpot_ms: float,
-    ttft_ms: float,
-    tok_s: float,
-) -> None:
-    """One 1,000-request burst supplies three metrics but one independent decode point."""
-    pts = public.load_corpus(ROOT / "calibrations" / "public" / "corpus" / "sglang.yaml")
-    rows = [p for p in pts if p.id.startswith(f"gpustack-a100-{stem}")]
-    assert len(rows) == 3
-    assert len({p.source.url for p in rows}) == 1
-    for p in rows:
-        assert (p.machine, p.model, p.tp, p.expert_parallel) == ("a100x8-nvlink", model, tp, ep)
-        assert (p.engine_version, p.weight_format, p.kv_format) == (version, "bf16", "bf16")
-        assert p.concurrency == 1000 and p.single_batch
-        assert (p.isl, p.osl) == (round(inputs / 1000), round(outputs / 1000))
-    by_key = {(p.metric, p.statistic): p for p in rows}
-    assert by_key["tpot", "mean"].value == pytest.approx(tpot_ms / 1000)
-    ttft = by_key["ttft", "median"]
-    assert ttft.value == pytest.approx(ttft_ms / 1000)
-    assert not public.prefill_point(ttft)
-    assert by_key["throughput", "mean"].value == pytest.approx(tok_s)
+def test_gpustack_a100_pending_runs(tmp_path: Path) -> None:
+    """Peak client concurrency cannot establish a running batch for calibration."""
+    path = ROOT / "calibrations" / "public" / "corpus" / "sglang.yaml"
+    corpus = yaml.safe_load(path.read_text(encoding="utf-8"))
+    pending = [r for r in corpus["pending_runs"] if r["id"].startswith("gpustack-a100-")]
+    assert len(pending) == 3
+    observed = {}
+    for run in pending:
+        assert run["excluded_reason"] == "unknown_running_batch"
+        assert run["max_running_requests"] is None and run["running_batch"] is None
+        assert run["peak_outstanding"] == run["successful_requests"] == 1000
+        assert "concurrency" not in run and "single_batch" not in run
+        assert run["source"]["url"].startswith("https://github.com/gpustack/gpustack/blob/")
+        observed[run["model"], run["tp"], run["ep"]] = (
+            run["mean_tpot_ms"],
+            run["median_ttft_ms"],
+            run["output_tokens_per_s"],
+        )
+    assert observed == {
+        ("qwen3-235b-a22b", 8, 1): (235.10, 15_483.85, 2202.21),
+        ("glm-4.5-air", 4, 1): (328.21, 14_625.90, 2971.88),
+        ("glm-4.5-air", 4, 4): (309.31, 8321.65, 3013.15),
+    }
 
-
-def test_gpustack_source_groups() -> None:
-    pts = public.load_corpus(ROOT / "calibrations" / "public" / "corpus" / "sglang.yaml")
-    decode = [p for p in pts if p.id.startswith("gpustack-a100-") and p.metric == "tpot"]
-    # Keep both GLM settings together when leaving out a source.
-    glm = [p for p in decode if p.model == "glm-4.5-air"]
-    qwen = next(p for p in decode if p.model == "qwen3-235b-a22b")
-    assert {p.expert_parallel for p in glm} == {False, True}
-    assert len({p.source.url for p in glm}) == 1
-    assert qwen.source.url != glm[0].source.url
+    # The CLI, evaluation and holdout paths share this loader. Removing pending
+    # runs must leave every returned Point unchanged, including its source.
+    points = public.load_corpus(path)
+    assert not any(p.id.startswith("gpustack-a100-") for p in points)
+    del corpus["pending_runs"]
+    clean = tmp_path / "without_pending.yaml"
+    clean.write_text(json.dumps(corpus), encoding="utf-8")
+    assert points == public.load_corpus(clean)
 
 
 def test_sglang_corpus_and_calibrations() -> None:
