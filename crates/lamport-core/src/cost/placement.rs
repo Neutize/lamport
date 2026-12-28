@@ -24,7 +24,7 @@ use std::ops::{Bound, RangeBounds};
 use highs::{HighsModelStatus, HighsSolutionStatus, RowProblem, Sense};
 
 use super::inventory::Shard;
-use super::step::{StepLoad, UniformEmaxCache};
+use super::step::{StepLoad, UniformEmaxCache, UniformMemo};
 use super::{CostError, CostModel, Fractions, LayerTerms, Plan, State, StepResult};
 use crate::machine::{TierKind, Use};
 
@@ -407,6 +407,7 @@ pub(crate) type StageMilpCache = HashMap<StageMilpKey, Option<StageSolution>>;
 /// Precomputed placement context for one `(plan_split, padded_state, mode)`, reused across
 /// capacity bounds, LP relaxation, MILP placement, and `rebalance` rounds.
 pub(crate) struct PlacementContext<'c, 'a> {
+    emax_cache: Option<&'c UniformEmaxCache>,
     cm: &'c CostModel<'a>,
     plan: Plan,
     mode: Mode,
@@ -447,7 +448,7 @@ impl<'c, 'a> PlacementContext<'c, 'a> {
         plan: &Plan,
         padded_state: &State,
         mode: Mode,
-        mut emax_cache: Option<&mut UniformEmaxCache>,
+        emax_cache: Option<&'c UniformEmaxCache>,
     ) -> Result<Self, CostError> {
         let mv = &cm.mv;
         let nt = mv.num_tiers();
@@ -513,7 +514,7 @@ impl<'c, 'a> PlacementContext<'c, 'a> {
                 plan,
                 padded_state,
                 &load,
-                emax_cache.as_deref_mut(),
+                emax_cache.map(UniformMemo::Reuse),
             )?);
         }
         let (head_bytes, head_comp, max_tokens) = cm.head_terms_with_load(plan, &load);
@@ -525,6 +526,7 @@ impl<'c, 'a> PlacementContext<'c, 'a> {
 
         Ok(Self {
             cm,
+            emax_cache,
             plan: plan.clone(),
             mode,
             tiers,
@@ -2085,7 +2087,12 @@ impl<'c, 'a> PlacementContext<'c, 'a> {
             expert_tiers: None,
             ..plan_override.clone()
         };
-        let step = self.cm.step(&placed, eval_state, self.mode == Mode::Hal)?;
+        let step = self.cm.step_with_cache(
+            &placed,
+            eval_state,
+            self.mode == Mode::Hal,
+            self.emax_cache,
+        )?;
         let objective_s = fun / US + self.constant()?;
         Ok(Some(Placed {
             plan: placed,

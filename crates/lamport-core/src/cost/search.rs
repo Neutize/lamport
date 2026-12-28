@@ -13,7 +13,7 @@ use super::inventory::Inventory;
 use super::placement::{
     Mode, Placed, PlacementContext, StageMilpCache, add_down, div_down, mul_down,
 };
-use super::step::{StepLoad, UniformEmaxCache};
+use super::step::{StepLoad, UniformEmaxCache, UniformMemo};
 use super::{CostError, CostModel, Plan, State};
 
 /// The declared split space (recorded in the plan's provenance).
@@ -681,7 +681,7 @@ impl CostModel<'_> {
                 plan,
                 &st,
                 &load,
-                emax_cache.as_deref_mut(),
+                emax_cache.as_deref_mut().map(UniformMemo::Populate),
             )?;
             let read = lt.read[2]
                 + if weights_bound {
@@ -869,6 +869,7 @@ impl CostModel<'_> {
                 Err(e) => return Err(e),
             }
         }
+        let reuse = (!emax_cache.is_empty()).then_some(&emax_cache);
         let n = scored.len();
         scored.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let (mut best, mut placed, mut pruned): (Option<Placed>, usize, usize) = (None, 0, 0);
@@ -915,17 +916,12 @@ impl CostModel<'_> {
                     let padded = self.padded(&gst)?;
                     #[allow(clippy::cast_possible_truncation)]
                     let even_sizes = plan.stages(self.model.layers.len() as u32)?;
-                    let ctx = match PlacementContext::new_with_cache(
-                        self,
-                        &plan,
-                        &padded,
-                        mode,
-                        Some(&mut emax_cache),
-                    ) {
-                        Ok(c) => c,
-                        Err(CostError::Plan(_)) => continue,
-                        Err(e) => return Err(e),
-                    };
+                    let ctx =
+                        match PlacementContext::new_with_cache(self, &plan, &padded, mode, reuse) {
+                            Ok(c) => c,
+                            Err(CostError::Plan(_)) => continue,
+                            Err(e) => return Err(e),
+                        };
                     let Some(cap_total) = ctx.capacity_lower_bound(&even_sizes) else {
                         pruned += 1;
                         continue;
@@ -1060,10 +1056,12 @@ impl CostModel<'_> {
             };
             std::thread::scope(|scope| -> Result<(), CostError> {
                 let mut window = Lookahead {
+                    reuse,
                     cm: self,
                     state,
                     mode,
                     workers,
+                    pending_limit: (stage_workers && workers > 1).then_some(f64::INFINITY),
                     permit: None,
                     ready: std::collections::VecDeque::new(),
                 };
@@ -1086,17 +1084,12 @@ impl CostModel<'_> {
                     let padded = self.padded(&gst)?;
                     #[allow(clippy::cast_possible_truncation)]
                     let even_sizes = plan.stages(self.model.layers.len() as u32)?;
-                    let ctx = match PlacementContext::new_with_cache(
-                        self,
-                        &plan,
-                        &padded,
-                        mode,
-                        Some(&mut emax_cache),
-                    ) {
-                        Ok(c) => c,
-                        Err(CostError::Plan(_)) => continue,
-                        Err(e) => return Err(e),
-                    };
+                    let ctx =
+                        match PlacementContext::new_with_cache(self, &plan, &padded, mode, reuse) {
+                            Ok(c) => c,
+                            Err(CostError::Plan(_)) => continue,
+                            Err(e) => return Err(e),
+                        };
                     let exact = space.stages == Stages::Exact && plan.pp > 1;
                     // Without an incumbent, use the already computed split bound as a hint.
                     let mut estimate = bound;
@@ -1111,9 +1104,9 @@ impl CostModel<'_> {
                         };
                         estimate = lp;
                     }
+                    let predicted = (estimate * (1.0 + tie_band)).min(inc.unwrap_or(f64::INFINITY));
                     if workers > 0 && !splits.as_slice().is_empty() {
-                        let limit = (estimate * (1.0 + tie_band)).min(inc.unwrap_or(f64::INFINITY));
-                        window.fill(scope, &WINDOW, splits.as_slice(), limit, tie_band);
+                        window.fill(scope, &WINDOW, splits.as_slice(), predicted, tie_band);
                     }
                     let mut stage_cache;
                     let result = if let Some(job) = ready {
@@ -1179,6 +1172,20 @@ impl CostModel<'_> {
                         continue;
                     };
                     if space.stages == Stages::Rebalanced && plan.pp > 1 {
+                        // The first split bound can leave the queue empty.
+                        // If the even placement was slower, its stage helpers
+                        // have now joined. Try the next splits while the caller
+                        // rebalances this one, still within the same budget.
+                        if window.pending_limit.is_some()
+                            && window.ready.is_empty()
+                            && !splits.as_slice().is_empty()
+                        {
+                            let even =
+                                (r.step.tpot * (1.0 + tie_band)).min(inc.unwrap_or(f64::INFINITY));
+                            if even > predicted {
+                                window.fill(scope, &WINDOW, splits.as_slice(), even, tie_band);
+                            }
+                        }
                         r = Self::rebalance_with_ctx_cached(
                             &plan,
                             r,
@@ -1240,10 +1247,14 @@ struct Prepared {
 /// of the caller, never whether to discard a candidate. In particular, an
 /// even-stage LP need not bound the rebalanced plan.
 struct Lookahead<'s, 'a> {
+    reuse: Option<&'s UniformEmaxCache>,
     cm: &'s CostModel<'a>,
     state: &'s State,
     mode: Mode,
     workers: usize,
+    // Only for multi-worker HAL. While jobs remain, keep the scheduling
+    // estimate at the tail of the queue. Never use it for pruning.
+    pending_limit: Option<f64>,
     permit: Option<std::sync::MutexGuard<'s, ()>>,
     ready: std::collections::VecDeque<(usize, std::thread::ScopedJoinHandle<'s, Option<Prepared>>)>,
 }
@@ -1283,6 +1294,11 @@ impl<'s> Lookahead<'s, '_> {
         // candidate fits, this queue and the speculative budget stay bounded.
         let mut slots = (self.workers - running).min(self.workers + 1 - self.ready.len());
         let skip = self.ready.back().map_or(0, |(key, _)| rest.len() - key);
+        if let Some(hint) = self.pending_limit
+            && !self.ready.is_empty()
+        {
+            limit = limit.min(hint);
+        }
         // Limit even an unsuccessful scan to a small prefix. Inactive
         // plans can be cheap to skip but each LP is still a solver call.
         for (i, (lb, _, next)) in rest.iter().enumerate().take(MAX_SCAN).skip(skip) {
@@ -1297,7 +1313,8 @@ impl<'s> Lookahead<'s, '_> {
             let Ok(sizes) = next.stages(cm.model.layers.len() as u32) else {
                 continue;
             };
-            let Ok(ctx) = PlacementContext::new(cm, next, &padded, mode) else {
+            let Ok(ctx) = PlacementContext::new_with_cache(cm, next, &padded, mode, self.reuse)
+            else {
                 continue;
             };
             let Ok(Some(lp)) = cm.competitive_lp(&ctx, next, &padded, &sizes, limit) else {
@@ -1319,6 +1336,9 @@ impl<'s> Lookahead<'s, '_> {
                 break;
             };
             self.ready.push_back((rest.len() - i - 1, job));
+            if let Some(hint) = &mut self.pending_limit {
+                *hint = limit;
+            }
             slots -= 1;
         }
         if self.ready.is_empty() {
@@ -1790,10 +1810,12 @@ mod tests {
             .expect("feasible");
         std::thread::scope(|scope| {
             let mut window = Lookahead {
+                reuse: None,
                 cm: &cm,
                 state: &state,
                 mode,
                 workers: 1,
+                pending_limit: None,
                 permit: None,
                 ready: std::collections::VecDeque::new(),
             };
