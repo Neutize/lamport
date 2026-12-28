@@ -89,10 +89,11 @@ wafer_bonded:
         https://github.com/baichen318/accel-stack/blob/77f0b31c3ad843460f0c2ec1019294529057ba33/parameter.ini
       confidence: estimate
   layer_per_area:
-    value: 86625556.09450929
+    value: 85642579.01683971
     source:
       ref: >-
-        Divide 2400 x 1240 x 2048 bytes per array die by 8.388 mm squared.
+        Divide 2400 x 1240 x 2048 bytes per array die by 8.436 mm squared.
+        Active side 8.388 mm, plus a 24 um seal allowance on each side.
         Rows of 50 banks, each 167 by 170 um. Three 75 um strips on a
         3 um grid. Use the array-only transfer in #455 with peripherals.
         Micron Y52P (16 Gb, 37.47 mm2, 83 percent including local circuits)
@@ -114,36 +115,46 @@ wafer_bonded:
         Charge a bond for every wafer. No bandwidth credit for stack depth.
       confidence: estimate
   test_price:
-    value: 10
-    range: [5, 15]
+    value: 4.34
     source:
       ref: >-
-        Silicon Analysts, CoWoS Cost 2026, section "Test economics - the hidden cost
-        multiplier", KGD testing row: USD 5-15 per chiplet
-        (https://siliconanalysts.com/analysis/cowos-packaging-cost-chiplet-vs-monolithic-2026).
-        The row assigns KGD to a diced 3D stack, the same object AccelStack Eq. 13
-        tests as Ctest before bonding and the midpoint USD 10 per stack is charged once per
-        bonded stack outside the wafer-site division, with no area scaling.
+        One screen per diced five-die stack before attach. Taouil et al.,
+        ATS 2010, Secs. III and IV-A, 3.82 US cents per tester second,
+        6 s per die, 50 mm2 reference. https://doi.org/10.1109/ATS.2010.80
+        https://pure.tue.nl/ws/portalfiles/portal/114339147/ats10.pdf#page=6
+        Model test time per mm2. Give every interface a separate full
+        die interval in addition to the five die intervals. No credit
+        for early failure. In 2025 USD, round up to cents after
+        (5 + 4) x (6 / 50) x 8.436^2 x 0.0382 x 321.943 / 218.056.
+        BLS annual CPI-U, all items, 2025 and 2010, US city average,
+        https://www.bls.gov/regions/northeast/data/consumerpriceindex_us_table.htm
+        A test program estimate, not a current device quote. The README
+        compares against a flat USD 10 per stack and a second full pass.
       confidence: estimate
   scribe_mm:
-    value: 0.2
+    value: 0.08
+    range: [0.06, 0.10]
     source:
       ref: >-
-        AccelStack, ICCAD 2025, parameter.ini [Manufacture]: scribe_lane 0.2 mm and the
-        site pitch is the die side plus the scribe lane, as in #215.
-        https://github.com/baichen318/accel-stack/blob/77f0b31c3ad843460f0c2ec1019294529057ba33/parameter.ini
+        ITRS 2011 Assembly and Packaging, Wafer Singulation, PDF p. 77.
+        Use the conventional 60-100 um scribe region at the midpoint
+        on all five wafers. See also #455 at bcd6634.
+        https://www.semiconductors.org/wp-content/uploads/2018/08/2011AP.pdf#page=77
       confidence: estimate
   edge_loss_mm:
-    value: 5
+    value: 3
     source:
       ref: >-
-        AccelStack, ICCAD 2025, parameter.ini [Manufacture]: edge_loss 5 mm (wafer
-        edge unusable for bonded sites), as in #215.
-        https://github.com/baichen318/accel-stack/blob/77f0b31c3ad843460f0c2ec1019294529057ba33/parameter.ini
+        Three mm edge clearance, 300 mm wafer. Taouil and Hamdioui,
+        DTIS 2012, On Optimizing Test Cost for Wafer-to-Wafer 3D-Stacked ICs,
+        p. 4, https://scispace.com/pdf/on-optimizing-test-cost-for-wafer-to-wafer-3d-stacked-ics-4u003512qc.pdf#page=4
+        Same dimension in Taouil et al., ATS 2010 Sec. IV-A,
+        https://pure.tue.nl/ws/portalfiles/portal/114339147/ats10.pdf#page=6
+        Requires an aligned edge trim on every wafer, see the 5 mm control.
       confidence: estimate
 area:
   fixed:
-    mm2: 14.275
+    mm2: 15.082552
     source:
       ref: >-
         Li et al., ATLAS, Tables 3 and 4(a), https://arxiv.org/pdf/2604.08044#page=10
@@ -151,6 +162,10 @@ area:
         and a share of the area outside the core per 32 ports as in #455.
         For 48 ports allow 48 / 32 x (800 / 16 - 45.43) = 6.855 mm2.
         This last budget includes distribution, test and unpriced common logic.
+        Add 8.436^2 - 8.388^2 = 0.807552 mm2 to 14.275 for a 24 um rim.
+        Dialog, US20200185337A1, Background, around 20 um for the seal.
+        https://patents.google.com/patent/US20200185337A1/en
+        Keep the four additional um of margin in #455 at bcd6634.
       confidence: estimate
   sram:
     mm2: 0.274
@@ -224,11 +239,12 @@ packaging:
         (https://people.iiis.tsinghua.edu.cn/~gaomy/pubs/gemini.hpca24.pdf#page=8).
 power:
   static_w:
-    value: 12.27
+    value: 12.38
     source:
       ref: >-
-        Use 55 x 70.358544 / 400 W for idle, scaling by chip area from
+        Use 55 x 71.166096 / 400 W for idle, scaling by chip area from
         Jouppi et al., Table 1, https://www.cs.cmu.edu/~18742/papers/Jouppi2021.pdf#page=2
+        The TPUv4i die is under 400 mm2, so 0.1375 W/mm2 is a lower bound.
         Add 0.73 W control, 3 x 0.38 W vector and 1.5 x 0.48 W network even
         at idle (Li et al., https://arxiv.org/pdf/2604.08044#page=10).
         Round up to 0.01 W. May count some idle power twice.

@@ -19,7 +19,7 @@ HERE = ROOT / "experiments/parallel_ring"
 PRICE = HERE / "prices.yaml"
 RING = runpy.run_path(str(HERE / "ring.py"))
 CASE = RING["Design"]
-AREA = 8.388**2
+AREA = 8.436**2
 BANK = 1240 * 2048
 CAPACITY = 9600 * BANK
 PEAK = 26 * 32 * 64 * 2 * 2e9
@@ -216,32 +216,105 @@ def test_bonded_cost_and_area() -> None:
     book = load_silicon(PRICE)
     m = machine.load(HERE / "machine.yaml").data
     assert book.stacked_layers(m) == pytest.approx((4, CAPACITY // 4))
-    assert book.bonded_sites(AREA) == 820
+    assert book.bonded_sites(AREA) == 859
     assert book.area_mm2(m) == pytest.approx(
         dict(
-            fixed=14.275, compute=1.375 * 26, links=3.66, memory_interface=15, sram=0.274 * 5.767168
+            fixed=15.082552,
+            compute=1.375 * 26,
+            links=3.66,
+            memory_interface=15,
+            sram=0.274 * 5.767168,
         )
     )
-    assert 8.38**2 < sum(book.area_mm2(m).values()) < AREA
+    seal = AREA - 8.388**2
+    assert book.fixed_mm2 == pytest.approx(14.275 + seal)
+    assert 70.26 < sum(book.area_mm2(m).values()) - seal < 8.388**2
+    assert book.static_w == math.ceil(100 * (AREA * 55 / 400 + 0.73 + 3 * 0.38 + 1.5 * 0.48)) / 100
     assert book.breakdown(m)["area_mm2"] == pytest.approx(AREA)
     bill = RING["bill"]
     assert book.cost(m) == pytest.approx(bill(AREA)[1], abs=1e-8)
-    assert book.cost(m) < bill(8.064**2, 5)[1] < bill(8.964**2, 4)[1]
-    assert bill(AREA, independent=True)[1] < bill(8.964**2, 4, independent=True)[1]
+    assert book.cost(m) < bill(8.112**2, 5)[1] < bill(9.012**2, 4)[1]
+    assert bill(AREA, independent=True)[1] < bill(9.012**2, 4, independent=True)[1]
 
 
 def test_independent_cost_controls() -> None:
     side = RING["enclosure"]
-    assert side() == 8388
+    assert side() == 8436
     assert side(gain=1.25) < side(gain=1.20) < side(fraction=1)
-    assert side(extra_logic=6.60) ** 2 >= (70.265204032 + 6.60) * 1e6
-    for s, expected in [(side(gain=1.20), 352.05), (side(pitch=4), 332.84)]:
+    assert (side(extra_logic=6.60) - 48) ** 2 >= (70.265204032 + 6.60) * 1e6
+    for s, expected in [(side(gain=1.20), 309.17), (side(pitch=4), 289.19)]:
         assert RING["bill"]((s / 1000) ** 2)[1] == pytest.approx(expected, abs=0.005)
     book = load_silicon(PRICE)
     m = machine.load(HERE / "machine.yaml").data
-    power = 12.27 + 0.204 * 212.992 + 0.008 * (0.77 * 2832 + 0.219 * 10240 + 1.67 * 242.4)
+    power = 12.38 + 0.204 * 212.992 + 0.008 * (0.77 * 2832 + 0.219 * 10240 + 1.67 * 242.4)
     assert book.breakdown(m)["power_w"] == pytest.approx(power)
     assert 25 + 0.60 * power < 85 < 30 + 0.60 * power
+
+
+def test_streets_and_edge_clearance() -> None:
+    # Center four square sites on the axes. Check each corner of every
+    # site, including half a street on each edge. No fractional sites.
+    pitch = 8436 + 80
+    assert 3 * pitch < 26000
+    rows = RING["wafer_rows"]()
+    assert len(rows) == 17 and 34 * pitch <= 294000 < 36 * pitch
+    for y, width in enumerate(rows):
+        assert width % 2 == 0
+        for x in range(-18, 18):
+            radii = [math.hypot(i * pitch, j * pitch) for i in (x, x + 1) for j in (y, y + 1)]
+            assert (max(radii) <= 147000) == (-width // 2 <= x < width // 2)
+    assert 2 * sum(rows) == 872
+    book = load_silicon(PRICE)
+    assert book.bonded_edge_loss_mm == 3 and book.bonded_scribe_mm == 0.08
+    assert book.dies_per_wafer(AREA) >= book.bonded_sites(AREA) == 859
+    assert book.bonded_sites(AREA) < 2 * sum(rows)
+
+
+def test_single_stack_screen() -> None:
+    # One interval per die and one more per interface. No early exits.
+    rate = (3.82 / 100) * (321943 / 218056)
+    seconds = 6 * AREA / 50
+    total = seconds * (1 + 4 + 4) * rate
+    fee = RING["screen"](AREA)
+    assert fee - 0.01 < total <= fee == 4.34
+    book = load_silicon(PRICE)
+    assert book.wafer_bonded and book.wafer_bonded["test_price"] == fee
+    pages = CAPACITY // (4 * 4096)
+    assert pages == 48 * 25 * 1240
+    # Keep an access intact at each refresh boundary, including the
+    # last partial block. All ports can refresh together.
+    sweep = RING["sweep_ns"]
+    block = 15_000_000 // 164
+    assert (block * 164 + 992000) < 16_000_000
+    assert sweep(block) == block * 164 + 992000
+    assert sweep(block + 1) - sweep(block) == 164 + 992000
+    assert sweep(pages * 20) == 5_204_032_000 < seconds * 1e9
+    assert sweep(2 * 2 * 1024 * 48) == 35_219_712 < seconds * 1e9
+
+
+def test_cost_reverses_under_flat_test_price() -> None:
+    # Same edge clearance, width, yield and currency on both sides.
+    price = RING["bill"]
+    other = 11.568**2
+    assert RING["screen"](other) == 8.16
+    assert price(AREA)[1] == pytest.approx(282.47, abs=0.005)
+    assert price(other, stacks=2)[1] == pytest.approx(301.95, abs=0.005)
+    assert price(other, stacks=2, edge=5, test=10)[1] == pytest.approx(315.93, abs=0.005)
+    assert price(8.388**2, street=0.20, edge=5, test=10) == (820, pytest.approx(326.34, abs=0.005))
+    assert price(AREA, street=0.20, edge=5, test=10) == (811, pytest.approx(329.77, abs=0.005))
+    assert price(AREA, edge=5, test=10) == (835, pytest.approx(322.15, abs=0.005))
+    assert price(AREA, test=10)[1] == pytest.approx(314.95, abs=0.005)
+    for flat in [5, 7.20, 7.21, 10, 15]:
+        assert (price(AREA, test=flat)[1] < price(other, stacks=2, test=flat)[1]) == (flat <= 7.20)
+    for handling in [0, 5, 7.63, 7.64, 10]:
+        ring = price(AREA, test=RING["screen"](AREA) + handling)[1]
+        two = price(other, stacks=2, test=RING["screen"](other) + handling)[1]
+        assert (ring < two) == (handling <= 7.63)
+    assert price(AREA, edge=5, test=8.68)[1] < price(other, stacks=2, edge=5, test=16.32)[1]
+    for planes in (2, 3, 5):
+        # Even without pad fields, that much active silicon is necessary.
+        side = math.sqrt(max(70.265204032, 67.897134634 * 4 / planes)) + 0.048
+        assert price(side**2, planes)[1] > price(AREA)[1]
 
 
 def test_grid() -> None:

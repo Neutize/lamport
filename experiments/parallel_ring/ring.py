@@ -7,20 +7,56 @@ from math import ceil, floor, pi, sqrt
 from typing import NamedTuple
 
 PORTS = 48
-SIDE = 8388
+ACTIVE = 8388  # um inside the seal
+SIDE = ACTIVE + 2 * 24
 LINE = 100  # 25 pairs on each of four planes
 ROWS = 1178  # of 1240, with 5% held back
 
 
-def bill(area: float, planes: int = 4, *, independent: bool = False) -> tuple[int, float]:
-    """Reconstruct the card cost. Optionally compound the DRAM yield."""
-    r = 145 / (sqrt(area) + 0.2)
+def screen(area: float, planes: int = 4) -> float:
+    """One post-bond screen, charged before yield. Round up once to cents."""
+    seconds = 6 * area / 50
+    rate = 0.0382 * 321.943 / 218.056
+    return ceil(100 * seconds * rate * (1 + planes + planes)) / 100
+
+
+def wafer_rows() -> list[int]:
+    """Count whole pitch squares inside 147 mm on a grid straddling both axes."""
+    pitch = SIDE + 80
+    n = 147000 // pitch
+    # The farthest corner from the center is at (x*pitch, y*pitch).
+    return [
+        2 * sum((x * x + y * y) * pitch**2 <= 147000**2 for x in range(1, n + 1))
+        for y in range(1, n + 1)
+    ]
+
+
+def sweep_ns(operations: int) -> int:
+    """One port at a time. Alternate at most 15 ms of work and a full refresh."""
+    access = 100 + 64
+    per_block = 15_000_000 // access
+    return operations * access + ceil(operations / per_block) * 1240 * 4 * 2 * 100
+
+
+def bill(
+    area: float,
+    planes: int = 4,
+    *,
+    independent: bool = False,
+    stacks: int = 4,
+    street: float = 0.08,
+    edge: float = 3,
+    test: float | None = None,
+) -> tuple[int, float]:
+    """Reconstruct the stock bill and allow one-factor controls."""
+    r = (150 - edge) / (sqrt(area) + street)
     sites = floor(pi * (r * r - sqrt(2) * r))
     logic = (1 + 0.09 * area / 1000) ** -10
     memory = 0.975 * (1 + 0.08 * area / 1000) ** -10
     good = logic * memory ** (planes if independent else 1) * 0.95**planes * 0.99
-    gross = (9500 + (5992 + 1000) * planes) / sites + 10
-    return sites, 4 * (gross / good + 0.025253 * area)
+    gross = (9500 + (5992 + 1000) * planes) / sites
+    charge = screen(area, planes) if test is None else test
+    return sites, stacks * ((gross + charge) / good + 0.025253 * area)
 
 
 def columns(row: int) -> list[int]:
@@ -57,8 +93,8 @@ def enclosure(
         for h in range(ceil(sqrt(bank / 2)), ceil(sqrt(2 * bank)) + 1):
             w = ceil(bank / h)
             if max(w, h) <= 2 * min(w, h):
-                best.append(max(SIDE, logic, width, 50 * w, 3 * (16 * h + lane)))
-    return min(best)
+                best.append(max(ACTIVE, logic, width, 50 * w, 3 * (16 * h + lane)))
+    return min(best) + 2 * 24
 
 
 class Design(NamedTuple):
@@ -200,7 +236,28 @@ if __name__ == "__main__":
         ("eight slots", Design(slots=8)),
     ]:
         print(f"{label:16} {replay(case):.6f} ms")
-    for layers, side in [(4, 8964), (4, SIDE), (5, 8064)]:
+    print("Complete sites by half-row", wafer_rows(), "total", 2 * sum(wafer_rows()))
+    print(f"Two array passes {sweep_ns(20 * 48 * 25 * 1240) * 1e-9:.6f} s")
+    print(f"Interface sweep {sweep_ns(48 * 2 * 1024 * 2) * 1e-9:.6f} s")
+    print("Ring, changing one input per row")
+    for side, street, edge, test in [
+        (ACTIVE, 0.20, 5, 10.0),
+        (SIDE, 0.20, 5, 10.0),
+        (SIDE, 0.08, 5, 10.0),
+        (SIDE, 0.08, 3, 10.0),
+        (SIDE, 0.08, 3, screen((SIDE / 1000) ** 2)),
+    ]:
+        sites, usd = bill((side / 1000) ** 2, street=street, edge=edge, test=test)
+        print(f"  {side} um, street {street}, edge {edge}, test {test:.2f}: {sites}, {usd:.2f}")
+    for count, side in [(4, SIDE), (2, 11568)]:
+        area = (side / 1000) ** 2
+        fee = screen(area)
+        print(f"{count} stacks, fee per stack USD {fee:.2f}")
+        for price in [5.0, 10.0, 15.0, fee, fee * 2, fee + 5]:
+            standard = bill(area, test=price, stacks=count)[1]
+            wide = bill(area, test=price, stacks=count, edge=5)[1]
+            print(f"  test {price:.2f}, 3 mm {standard:.2f}, 5 mm {wide:.2f}")
+    for layers, side in [(4, 9012), (4, SIDE), (5, 8112)]:
         area = (side / 1000) ** 2
         sites, usd = bill(area, layers)
         alt = bill(area, layers, independent=True)[1]

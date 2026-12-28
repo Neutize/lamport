@@ -1,6 +1,6 @@
 # A four-stack card with two short, opposite ring streams
 
-**$326.34 per card at 9.92884 ms per decode step.** The stock engine
+**$282.47 per card at 9.92884 ms per decode step.** The stock engine
 selects TP4, DP1, PP1. An independent memory and compute schedule
 with integer times gives **9.876172 ms**. Both evaluate Llama 3.1 70B
 with 32 active requests and 4,096 cached positions, FP8 weights and KV,
@@ -29,13 +29,31 @@ files only. The replay below covers this entry alone.
 | [#448](https://github.com/Memnant/lamport/tree/45f75895a2391c93a587b04e44d6f8b94be00d99) | 4 | 219.3408 | 409.32 | 9.91555 |
 | [#454](https://github.com/luxujing0/lamport/tree/228be010e5b2a75b11e2dcda76a3164958a355dd) | 4 | 221.184 | 371.48 | 9.88841 |
 | [#455](https://github.com/strongkeep-debug/lamport/tree/ac1f6f2d0ea810a92c6352b06fecbcc184312a82) | 2 | 417.792 | 347.55 | 9.85768 |
-| [Parallel ring](grid.json) | 4 | 212.992 | **326.34** | 9.92884 |
+| [Previous ring](https://github.com/Neutize/lamport/tree/97f9977d6e661ff626035e82ef6ea68add164d0c/experiments/parallel_ring) | 4 | 212.992 | 326.34 | 9.92884 |
+| [#455, revised](https://github.com/strongkeep-debug/lamport/tree/bcd6634a2122639e9751c9366c0cac8aa34d1e55/experiments/split_rows) | 2 | 417.792 | 315.93 | 9.86759 |
+| [Parallel ring](grid.json) | 4 | 212.992 | **282.47** | 9.92884 |
 
-The TP2 entry pays for two fewer stack tests. Here four smaller
-sites give 820 stacks per wafer before yield loss, against 394 on
-the TP2 layout. The difference after yield, test and substrate is
-$21.21 per card. The price comparison depends on the array density
-and how much logic fits under it.
+The two ring entries use identical machine files. The revised #455
+prompted the seal and street checks. Its machine and prices reproduced
+its published sizing file byte for byte. Here is what changed in
+the ring price, one input at a time. Each row carries the previous
+changes forward.
+
+| Ring, 4 stacks | Complete sites charged per wafer | USD per card |
+| --- | ---: | ---: |
+| Original, 8.388 mm side, 200 µm street, 5 mm edge, $10 test | 820 | 326.34 |
+| Add the seal, 8.436 mm side | 811 | 329.77 |
+| Use an 80 µm street | 835 | 322.15 |
+| Trim 3 mm from the wafer edge | 859 | 314.95 |
+| Budget 76.86 seconds on the tester per stack | 859 | 282.47 |
+
+**The ordering depends on the test contract.** Give both designs
+a 3 mm edge exclusion and charge the historical $10 per stack.
+The ring costs $314.95 and the revised two-stack card costs $307.82.
+Scale tester time with silicon area instead and the same comparison
+becomes $282.47 vs $301.95. The [test budget](#how-long-to-keep-a-stack-on-the-tester)
+shows the intermediate numbers and the case where every part needs
+a second pass.
 
 I used [#448](https://github.com/inferphysics/lamport/pull/448) for the cost comparison,
 [#454](https://github.com/inferphysics/lamport/pull/454) for the pipelined attention and
@@ -51,7 +69,7 @@ bank visits, lifetimes, communication and costs separately.
 
 Put four equal stacks at the corners of a square on an organic
 substrate. Rotate each so that the two card edges face its two
-neighbors. There is no diagonal hop. A 1 mm gap gives a 17.776 mm
+neighbors. There is no diagonal hop. A 1 mm gap gives a 17.872 mm
 square before margins. Leave room for escape routing around the
 outside. Keep the channel shorter than 50 mm including any meander.
 
@@ -340,66 +358,180 @@ the following density and frequency at once.
 | Sequencer, vector and non-core share | 14.275 |
 | Links | 3.660 |
 | SRAM, 0.274 mm² per decimal MB | 1.580 |
-| Total / available | **70.265 / 70.359** |
+| Total / active area | **70.265 / 70.359** |
+| Seal and guard on logic | 0.808 |
+| Total / bonded footprint | **71.073 / 71.166** |
 
-For area `A` in mm² set `r = 145 / (√A + 0.2)`. The bonded site
-count is `floor(π × (r² − √2 r))`. Apply the
-[stock cost law](../../docs/design/silicon-cost.md).
-`bill` reconstructs it separately. Per stack the logic yield
-is 0.93883 and the DRAM factor is 0.92178. Multiply both by
-`0.95⁴ × 0.99` for 0.69782 combined yield. The raw charge is
-`(9500 + 4 × (5992 + 1000)) / 820 + 10` dollars. After yield,
-four stacks cost $319.24 and organic packaging adds $7.11
-(rounding each separately).
+As in the [new TP2 layout](https://github.com/inferphysics/lamport/pull/455),
+allow 24 µm on each side for a seal around the active square.
+[Dialog, US20200185337A1, Background](https://patents.google.com/patent/US20200185337A1/en)
+gives about 20 µm. Price the extra 4 µm per side and include
+the whole rim in both the logic area and the memory denominator.
+The allowance on logic matters for the first larger compute point.
 
-If each DRAM die instead pays independent yield loss, this card
-costs $414.70. Applying that change to the four-plane 8.964 mm
-control gives $483.25. The stock yield interpretation matters.
+### Count whole bonded sites
+
+Take the 80 µm midpoint of the conventional 60–100 µm region in
+[ITRS 2011, Wafer Singulation, PDF p. 77](https://www.semiconductors.org/wp-content/uploads/2018/08/2011AP.pdf#page=77).
+This is the lane between sites, separate from the two seals.
+Use 3 mm of edge exclusion on all 300 mm wafers per
+[Taouil and Hamdioui, DTIS 2012, p. 4](https://scispace.com/pdf/on-optimizing-test-cost-for-wafer-to-wafer-3d-stacked-ics-4u003512qc.pdf#page=4).
+[DISCO, Fig. 8 and accompanying text](https://disco.co.jp/eg/solution/technical_review/doc/TR16-09_The%20effects%20of%20edge%20trimming_20160610.pdf#page=2)
+recommends a 3 mm trim for oxide bonding. [Bensalem and Chabourel](https://nccavs-usergroups.avs.org/wp-content/uploads/2023/01/P26-SBensalem.pdf#page=2)
+also report a 2 mm trim before bonding. None of these establishes
+edge yield on five thinned wafers at this pitch. The table below
+keeps the 5 mm case from AccelStack as a control.
+
+For area `A` in mm² put `r = 147 / (√A + 0.08)`. The
+[stock formula](../../docs/design/silicon-cost.md) gives
+`floor(π × (r² − √2 r)) = 859` sites. Can those sites actually fit?
+Center the streets on both axes. For positive integers `i, j` in
+one quadrant include an entire pitch square if its outer corner
+satisfies `8516² × (i² + j²) ≤ 147000²` in µm². Mirror about the axes.
+There are 872 complete squares. Use only 859 for cost. Three pitches
+take 25.548 mm, so a 3 × 3 group fits the 26 × 33 mm field. This
+geometry allows partial shots at the edge and omits the notch,
+alignment marks and probe restrictions. Losing more than 13
+positions would take the count below the model.
+
+### How long to keep a stack on the tester
+
+The stock cost model charges one test per diced stack before
+attach. My [initial comparison](https://github.com/inferphysics/lamport/issues/39#issuecomment-8152141896)
+held wafer and test prices fixed. This follow-up keeps all three
+wafer prices and compares two ways to buy that test.
+
+1. Use $10 per stack, the midpoint of the
+   [Silicon Analysts KGD estimate](https://siliconanalysts.com/analysis/cowos-packaging-cost-chiplet-vs-monolithic-2026)
+   of $5–15 per chiplet. The charge per card doubles before yield
+   when moving from two stacks to four.
+2. Price a fixed program per stack from tester occupancy. For the
+   submitted grid use the tester model of [Taouil et al., ATS 2010,
+   Secs. III and IV-A](https://pure.tue.nl/ws/portalfiles/portal/114339147/ats10.pdf#page=6).
+   It budgets 6 s per reference die, 50 mm² in the reference
+   process, at $0.0382 per tester second. I project a constant
+   0.12 s/mm² at equal test parallelism. Index only the historical
+   tester rate to 2025 dollars via [BLS annual US CPI-U](https://www.bls.gov/regions/northeast/data/consumerpriceindex_us_table.htm).
+   The ratio accounts for currency erosion, leaving tester
+   throughput and fault coverage as separate risks.
+
+Test after stacking. Give each of the five dies one full interval.
+Give each of the four bond interfaces another full interval for a
+data-path check and re-reading the plane above it. Skip no intervals
+on a failed part. This is our program. It makes no use of a short
+interconnect multiplier or of pre-sorted wafers.
+
+~~~text
+Seconds per interval    6 × 71.166096 / 50 = 8.53993152
+Intervals per site      5 + 4 = 9
+USD per second          0.0382 × 321.943 / 218.056
+USD per tested stack    4.33482, rounded up to 4.34
+~~~
+
+Use spare rows too. For each plane, test one port at a time.
+At every 4 KiB location start with a background write. Traverse
+upwards reading and inverting, then reading and restoring.
+Repeat both operations downwards and finish with a background
+read. This is ten accesses per location. Run it with a uniform
+and a checkerboard background. Charge 164 ns each for a cold
+open and 4 KiB transfer, even on a consecutive access. After
+at most 15 ms of full accesses spend 992 µs refreshing all
+9,920 groups. The last block includes a full refresh too.
+
+* `48 × 25 × 1240 × 20` operations take 5.204032 s per die.
+* Across one boundary exercise the 1,024 bus lines per port with
+  a walking one and a walking zero. Write then read a full page per
+  pattern. This takes 0.035220 s over all 48 ports. Even repeating
+  the entire array sequence fits into that same interface interval.
+* Reuse the controller, counter and local comparison logic. The
+  tester supplies patterns and reads status. At 12 GB/s the host
+  cannot run continuous full-width array traffic. This requires
+  local generation and comparison. Logic scan, probe contact,
+  repair, loading, margins for writes and turnaround, fault
+  coverage and retest all need validation. The traffic check
+  does not establish a production test time.
+
+All grid points pay for the same screening program. Above 26
+panels the logic can grow beyond the memory footprint. Extending
+test time with that growth could only raise those losing prices.
+
+| Same rules for both cards | Ring, 3 mm | TP2, 3 mm | Ring, 5 mm | TP2, 5 mm |
+| --- | ---: | ---: | ---: | ---: |
+| $5 flat | 286.25 | 291.87 | 293.45 | 299.99 |
+| $10 flat | 314.95 | 307.82 | 322.15 | 315.93 |
+| $15 flat | 343.65 | 323.76 | 350.85 | 331.88 |
+| One screen, $4.34 / $8.16 | **282.47** | 301.95 | 289.66 | 310.07 |
+| Two full screens, $8.68 / $16.32 | 307.38 | 327.97 | 314.57 | 336.09 |
+
+The TP2 control uses the 11.568 mm square from #455. The four
+separate 8.436 mm stacks need less tester time *per stack*, owing
+to their smaller area. Their combined area actually exceeds that
+of the two large stacks by 6.36%. The ring saves money on wafer
+utilization and yield. A supplier's fixed charge can change which
+design wins. With 3 mm of edge exclusion there are two cases.
+
+* If a flat fee replaces all tester time, TP2 wins above about
+  $7.20 per stack.
+* If the supplier charges by area and adds a handling fee per
+  stack, each extra dollar adds $5.74 to the four-stack card and
+  $3.19 to TP2 after yield. With $5 of handling the totals are
+  $311.17 and $317.89. TP2 takes the lead between $7.63 and $7.64
+  of handling. These two cutoffs answer different pricing questions.
+
+Per ring site logic yield is 0.93815 and the DRAM factor is
+0.92119. Multiply by `0.95⁴ × 0.99` for 0.69687 combined yield.
+The raw charge is `(9500 + 4 × (5992 + 1000)) / 859 + 4.34`.
+After yield, four stacks cost $250.37 in wafers and $24.91
+in test. Packaging adds $7.19. If each DRAM plane pays independent
+yield loss, the ring costs $359.34 and TP2 costs $445.11 at
+the same 3 mm edge with area-based screening.
 
 ### Would another plane help?
 
 Even with no bond strips, the four-plane array floor is 67.8971
 mm². For `n` planes keep the byte count and charge at least
 `max(70.265204032, 67.897134634 × 4 / n)` mm² per stack.
-At two, three and five planes respectively the bounds are
-$398.35, $336.75 and $394.13. All exceed the actual four-plane
-bill. Even granting five planes an undersized 8.064 mm logic
-die brings the bill only to $365.42. The other depths are
-cost bounds, without any timing or layout claim.
+Include the 48 µm total seal allowance on top of the square root
+of that area. With the same screen rate and one more pair of
+intervals per additional plane, the two-, three- and five-plane
+bounds are $354.56, $293.50 and $351.51. Even allowing the
+five-plane case an undersized 8.112 mm total side gives $321.92.
+These are cost bounds without a schedule for the other depths.
 
 `enclosure` searches integer bank dimensions at aspect ratios up
 to 2:1 and integral rows of 13-site groups. Keep the edge guards
-and at least the nominal side. Repacking would need a fresh wire,
-timing and thermal check. Vary one item at a time.
+and at least the nominal active side. Add the seal on both edges.
+Repacking would need a fresh wire, timing and thermal check.
+Vary one item at a time.
 
 | Change | Side, mm | USD/card |
 | --- | ---: | ---: |
-| 1.25× density gain | 8.550 | 338.44 |
-| 1.20× density gain | 8.724 | 352.05 |
-| Start with the full 1β die at 1.30× | 9.186 | 390.15 |
-| 4 µm pitch | 8.475 | 332.84 |
-| Double SRAM area | 8.477 | 332.87 |
-| 10% more panel area | 8.594 | 342.10 |
-| Add a 6.6 mm² network | 8.768 | 355.64 |
+| 1.25× density gain | 8.598 | 295.06 |
+| 1.20× density gain | 8.772 | 309.17 |
+| Start with the full 1β die at 1.30× | 9.234 | 348.52 |
+| 4 µm pitch | 8.523 | 289.19 |
+| Double SRAM area | 8.525 | 289.52 |
+| 10% more panel area | 8.642 | 298.62 |
+| Add a 6.6 mm² network | 8.816 | 312.73 |
 
 ### Heat and timing limits
 
-Peak power per stack is 94.344 W, about 1.34 W/mm². Applying
+Peak power per stack is 94.454 W, about 1.33 W/mm². Applying
 [DeepStack, section III](https://arxiv.org/pdf/2604.04750#page=6) gives
 `R = 0.56 + 4 × 0.01 = 0.60` K/W. At 20 °C ambient the 85 °C
 junction limit permits 108.33 W. At 25 °C the predicted junction
-temperature is 81.61 °C. At 30 °C it reaches 86.61 °C.
+temperature is 81.67 °C. At 30 °C it reaches 86.67 °C.
 
 **Cooling is a condition of this design.** Scaling the 100 mm²
-reference resistance inversely with area would give 100.45 °C
+reference resistance inversely with area would give 99.63 °C
 even at 20 °C. With a 25 °C inlet and a separate 10 K hot-spot
 reserve, the entire thermal path must fit within
-`50 × 70.358544 / 94.344432 = 37.29` mm² K/W. This is a target
+`50 × 71.166096 / 94.454432 = 37.67` mm² K/W. This is a target
 for a cold plate and stack together. The scorer excludes the
 cooler and board. At 0.88 pJ/bit on all 3,072 GB/s of raw DRAM
-traffic the estimate rises to 98.53 W. With the separate BF16
+traffic the estimate rises to 98.64 W. With the separate BF16
 multiply and FP32 add energies of Jouppi et al., Table 2,
-`(0.210 + 0.380) / 2` pJ/FLOP would give 113.73 W and exceed
+`(0.210 + 0.380) / 2` pJ/FLOP would give 113.84 W and exceed
 the cap. Voltage, refresh and hot spots need measurement.
 
 The two timing models charge different costs. Lamport uses
