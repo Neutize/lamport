@@ -93,22 +93,49 @@ def budget() -> tuple[int, int, int]:
     return data, extra, 2 * PAGES * 95 // 100 - data - extra
 
 
-def layout(density: float, *, fixed_grid: bool = False) -> tuple[int, int, int, int, int]:
-    """Minimize side over regular grids of identical, unrotated 4 x 13 tiles."""
+def layout(
+    density: float, *, pitch: int = 2, bands: int = 1, fixed_grid: bool = False
+) -> tuple[int, int, int, int, int]:
+    """Smallest square on the bond grid for regular, unrotated 4 x 13 tiles."""
 
     def tile(w: int) -> tuple[int, int]:
-        return math.ceil(20 * 2**20 / (9 * density * w)), math.ceil(3264 / (4 * w))
+        return math.ceil(20 * 2**20 / (pitch**2 * density * w)), math.ceil(3264 / (4 * w))
 
-    height, pads = tile(59)
-    best = max(15 * 4 * 59, 4 * (13 * height + 2 * pads)), 15, 59, height, pads
+    height, pads = tile(88)
+    best = max(15 * 4 * 88, 4 * (13 * height + bands * pads)), 15, 88, height, pads
     # Even one tile spans 4*w sites. No wider candidate can improve this bound.
     for w in range(1, best[0] // 4 + 1):
         h, gap = tile(w)
         for across in range(1, 61):
             if 60 % across == 0 and (not fixed_grid or across == 15):
-                side = max(4 * w * across, (13 * h + 2 * gap) * (60 // across))
+                side = max(4 * w * across, (13 * h + bands * gap) * (60 // across))
                 best = min(best, (side, across, w, h, gap))
     return best
+
+
+def ring_traffic() -> tuple[int, int, int]:
+    """Track the source ranks in each chunk of one BF16 all-reduce on four devices."""
+    chunk_bytes = 32 * 8192 * 2 // 8  # two directions, four chunks per direction
+    sent = [0] * 4
+    for direction in (1, -1):
+        # The two rings run concurrently over disjoint halves. A bit identifies
+        # a contributor. Read every send before mutating any receive in the round.
+        masks = [[1 << r] * 4 for r in range(4)]
+        for step in range(6):
+            chunks = [(r - direction * step) % 4 for r in range(4)]
+            payload = [masks[r][c] for r, c in enumerate(chunks)]
+            for r, c in enumerate(chunks):
+                dst = (r + direction) % 4
+                if step < 3:  # reduce-scatter
+                    assert masks[dst][c] & payload[r] == 0
+                    masks[dst][c] |= payload[r]
+                else:  # all-gather
+                    assert payload[r] == 0b1111
+                    masks[dst][c] = payload[r]
+                sent[r] += chunk_bytes
+        assert all(row == [0b1111] * 4 for row in masks)
+    assert len(set(sent)) == 1
+    return 6, chunk_bytes, sent[0]
 
 
 def bill(
@@ -135,23 +162,28 @@ def main() -> None:
             starts = sorted({256 * layer + j for layer in range(80) for j in (0, 256 - length)})
             traces = [touches(s, length, batch) for s in starts]
             print(batch, length, *(sum(col) for col in zip(*traces, strict=True)))
+    print("rounds, bytes per port per round, total sent per rank", ring_traffic())
+    logic = 9.14 + 20.08 + 13 * 0.63 + 8 * 2**20 * 0.274e-6 + 225.792 * 0.31884
+    for pitch, bands in ((3, 2), (3, 1), (2, 2), (2, 1)):
+        grid = layout(590, pitch=pitch, bands=bands)
+        print("pitch, bands", pitch, bands, grid, *bill(max(logic, (grid[0] * pitch / 1000) ** 2)))
     for density in (590, 580, 560.5, 531):
         for fixed in (False, True):
             grid = layout(density, fixed_grid=fixed)
-            print("density", density, fixed, grid, *bill((0.003 * grid[0]) ** 2))
-    for extra in (0, 2.5, 10, 15, 23.04):
-        area = max(10.788**2, 116.27690048 + extra)
-        print("logic adder", extra, *bill(area))
-    print("wafer $7000", *bill(10.788**2, 7000))
-    # #440 has the same footprint and wafer-site count but four $4,988 DRAM wafers.
-    area = 10.788**2
-    control = bill(area, 4988, layers=4)[1]
-    slope = bill(area, 5993)[1] - bill(area)[1]
-    print("control", control, "break-even DRAM wafer", 5992 + (control - bill(area)[1]) / slope)
-    for layers, wafer in ((3, 5992), (4, 4988)):
-        print(
-            "independent DRAM yields", layers, *bill(area, wafer, layers=layers, independent=True)
-        )
+            print("density", density, fixed, grid, *bill(max(logic, (0.002 * grid[0]) ** 2)))
+    area = 10.584**2
+    for extra in (0, 1, 2.5, 10, 15):
+        print("logic adder", extra, *bill(max(area, logic + extra)))
+    print("wafer $7000", *bill(area, 7000))
+    print("independent DRAM yields", *bill(area, independent=True))
+    # Compare the 2 um and 3 um shared-band layouts, allowing a separate
+    # process penalty on each of the three joins of the 2 um design.
+    control = bill(10.620**2)[1]
+    price = bill(area)[1]
+    slope = bill(area, 5993)[1] - price
+    print("break-even DRAM wafer", 5992 + (control - price) / slope)
+    package = 4 * area * 0.025253
+    print("break-even yield per bond", 0.95 * ((price - package) / (control - package)) ** (1 / 3))
 
 
 if __name__ == "__main__":

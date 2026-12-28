@@ -1,10 +1,11 @@
 # Challenge 8. See experiments/paired_planes/FOLD.md for sources,
 # density sensitivity and the page layout. Carry over the #435 N7
-# logic and stack pricing framework, including the #414 wiring budget.
+# logic and stack pricing framework, with a shared band using the #414
+# pad budget. See #437 for the thin-TSV reference and payload derating.
 # Credit #344 for wafer costs, #216 for packaging, #391 for a resident
 # design and #144, #162, #176, #178 and #215 for source data.
 schema: silicon-v1
-description: "Pairwise fold, three bonded DRAM planes, 52 banks per channel per plane, 10.788 mm square."
+description: "Pairwise fold, three bonded DRAM planes, 52 banks per channel per plane, 10.584 mm square."
 currency: USD
 wafer:
   price:
@@ -91,20 +92,21 @@ wafer_bonded:
         https://github.com/baichen318/accel-stack/blob/77f0b31c3ad843460f0c2ec1019294529057ba33/parameter.ini
       confidence: estimate
   layer_per_area:
-    value: 70276907.18851705
+    value: 73012102.2961969
     source:
       ref: >-
-        3120 banks x 1280 rows x 2048 bytes divided by 116.380944 mm2
-        per die. Li et al., ATLAS, Table 3 and Sec. 2.2 for bank size
-        and 3 um pitch (https://arxiv.org/pdf/2604.08044).
-        SemiAnalysis projects 0.59 Gb/mm2 for SK hynix LPDDR6 based on
-        the GDDR7 density change. No measured area is claimed here.
+        3120 banks x 1280 rows x 2048 bytes divided by 112.021056 mm2
+        per plane. Li et al., ATLAS, Table 3 and Fig. 3 for bank size,
+        shared channel and pitch at or below 3 um (https://arxiv.org/pdf/2604.08044).
+        SemiAnalysis projects SK hynix LPDDR6 at 0.59 Gb/mm2.
         https://newsletter.semianalysis.com/p/isscc-2026-nvidia-and-broadcom-cpo
         Budget 590 million bits/mm2 for banks of 20 x 2^20 bits each.
-        Each bank occupies 59 x 67 sites. A channel contains four by
-        thirteen banks with two 236 x 14 via bands. Fifteen channels
-        across and four down require 3540 x 3596 sites in a square of
-        side 3596. See experiments/paired_planes/FOLD.md.
+        Arnaud et al. (https://doi.org/10.1557/mrc.2020.77) report 1-4 um
+        wafer bonds and a 2 um thin TSV pitch on three wafers. Extrapolate
+        to four wafers. On a 2 um grid, use 88 x 101 sites per bank,
+        four by thirteen banks sharing one 352 x 10 band per channel.
+        A 15 x 4 array occupies 5280 x 5292 sites inside a 5292 square.
+        See experiments/paired_planes/FOLD.md for the 3 um control.
       confidence: estimate
   max_layers:
     value: 3
@@ -204,16 +206,19 @@ area:
           1024 x 0.5 Gb/s / 8 = 64 GB/s. See also the control in #440.
         confidence: estimate
   links:
-    mm2: 10.71
-    per: 126GB/s
+    mm2: 8.19
+    per: 156GB/s
     source:
       ref: >-
         Zhang et al., JSSC, 7 nm, 112 Gb/s per RX/TX in 0.63 mm2
-        (https://doi.org/10.1109/JSSC.2023.3313524). Two eight-lane
-        links to ring neighbours and one single-lane uplink to the host.
-        Price all 17 lanes at 17 x 0.63 = 10.71 mm2. The model sums
-        one ring rate and one uplink rate, (8 + 1) x 14 = 126 GB/s.
-        This ratio is specific to this single card with no expansion port.
+        (https://doi.org/10.1109/JSSC.2023.3313524). Use 12 GB/s
+        of payload out of 14 per direction, as in #437. Two full-duplex
+        six-lane ports carry disjoint halves in opposite directions.
+        See Laskar et al., HPCA 2024, Fig. 2, for splitting the message
+        (https://people.it.tamu.edu/~abdullah.muzahid/files/hpca24.pdf#page=5).
+        Add one uplink. Charge 13 x 0.63 = 8.19 mm2 per device for
+        144 GB/s sent to peers plus 12 GB/s to the host. Receive
+        capacity is separate and does not increase that sum.
       confidence: estimate
 memory:
   hbm:
@@ -256,12 +261,12 @@ packaging:
         (https://people.iiis.tsinghua.edu.cn/~gaomy/pubs/gemini.hpca24.pdf#page=8).
 power:
   static_w:
-    value: 16.01
+    value: 15.41
     source:
       ref: >-
         Jouppi et al., ISCA 2021, Table 1, TPUv4i idle power of 55 W
         for a die under 400 mm2 (https://www.cs.cmu.edu/~18742/papers/Jouppi2021.pdf#page=2).
-        Scale the #377 proxy to 116.380944 x 55 / 400 W, rounded up to
+        Scale the #377 proxy to 112.021056 x 55 / 400 W, rounded up to
         0.01 W. This constant is for the selected footprint. Recompute
         it for other die areas before comparing energy.
       confidence: estimate
@@ -302,12 +307,12 @@ power:
           https://www.cs.cmu.edu/~18742/papers/Jouppi2021.pdf#page=3
         confidence: paper
   link_pj_per_bit:
-    value: 11.64
+    value: 7.19
     source:
       ref: >-
         Zhang et al., JSSC (https://doi.org/10.1109/JSSC.2023.3313524).
-        Use the 17 physical lanes in area.links, each at 690 mW.
-        Divide by the two modeled rates, 17 x 690 / ((8 + 1) x 112)
+        Use the 13 physical lanes in area.links, each at 690 mW.
+        Divide by the two modeled rates, 13 x 690 / ((144 + 12) x 8)
         pJ/bit, rounded up to 0.01 pJ/bit. Charge even idle lanes.
       confidence: estimate
   cap_w:

@@ -3,7 +3,7 @@
 # All three planes use one bus. See experiments/paired_planes/FOLD.md.
 schema: machine-v1
 name: n7-folded-pairs
-description: "Three bonded planes, two groups of 30 channels and a four-device ring."
+description: "Three bonded planes, two groups of 30 channels and two counter-rotating streams on a four-device ring."
 cost_kind: layerwise
 device_count: 4
 source: {ref: "Hypothetical design. See silicon/n7-folded-pairs.yaml for the price inputs.", confidence: assumed}
@@ -11,17 +11,17 @@ device:
   paths:
     - {id: sram, read_bytes_per_s: 6TB/s, latency_ns: 5}
     - {id: stack, read_bytes_per_s: 3750GB/s, latency_ns: 100}
-    - {id: host_link, read_bytes_per_s: 14GB/s, write_bytes_per_s: 14GB/s, duplex: full, latency_ns: 1000, via: [host_dram]}
+    - {id: host_link, read_bytes_per_s: 12GB/s, write_bytes_per_s: 12GB/s, duplex: full, latency_ns: 1000, via: [host_dram]}
   tiers:
     - {name: sram, kind: sram, path: sram, capacity_bytes: 8388608, kv_formats: [bf16, fp8], uses: [weights, kv, scratch]}
     - {name: stacked_dram, kind: stacked_dram, path: stack, capacity_bytes: 24536678400, kv_formats: [bf16, fp8], uses: [weights, kv, scratch]}
     - {name: host, kind: host, path: host_link, capacity_bytes: 128GB, kv_formats: [bf16, fp8], uses: [weights, kv]}
   compute:
-    peak_flops_per_s: {bf16: 232.2432e12}
+    peak_flops_per_s: {bf16: 225.792e12}
     efficiency: {decode: 0.7, prefill: 0.75, attention: 0.6}
 topology:
-  - {level: card, devices: 4, bytes_per_s: 112GB/s, hop_ns: 200}
-  - {level: node, devices: 1, bytes_per_s: 14GB/s, hop_ns: 1000}
+  - {level: card, devices: 4, bytes_per_s: 144GB/s, hop_ns: 200}
+  - {level: node, devices: 1, bytes_per_s: 12GB/s, hop_ns: 1000}
 shared_nodes:
   - {id: host_dram, bytes_per_s: 307.2GB/s, devices: all}
 capabilities:

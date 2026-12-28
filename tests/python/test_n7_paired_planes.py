@@ -147,7 +147,7 @@ def test_paired_plane_packing_and_margin() -> None:
 
 
 FOLD_PRICES = ROOT / "silicon/n7-folded-pairs.yaml"
-FOLD_PEAK = 12 * 96 * 96 * 2 * 1.05e9
+FOLD_PEAK = 8 * 120 * 112 * 2 * 1.05e9
 
 
 def test_folded_bijection() -> None:
@@ -167,48 +167,62 @@ def test_folded_bijection() -> None:
 
 def test_folded_cost() -> None:
     f = runpy.run_path(str(HERE / "fold.py"))
-    assert f["layout"](590) == (3596, 15, 59, 67, 14)
-    assert BANK * 8 <= 59 * 67 * 590 * 9
-    assert 4 * 59 * 14 - 3 * 1024 == 232
+    assert f["layout"](590, fixed_grid=True) == (5292, 15, 88, 101, 10)
+    assert f["layout"](590, pitch=3) == (3540, 15, 59, 67, 14)
+    assert f["layout"](590, pitch=3, bands=2) == (3596, 15, 59, 67, 14)
+    assert BANK * 8 <= 88 * 101 * 590 * 4
+    assert 4 * 88 * 10 - 3 * 1024 == 448
     m = machine.load(HERE / "folded.yaml").data
     book = load_silicon(FOLD_PRICES)
     assert book.stacked_layers(m) == pytest.approx((3, 60 * (24 + 28) * BANK))
     paths = {row["id"]: row["read_bytes_per_s"] for row in m["device"]["paths"]}
     assert paths["stack"] == 60 * 62.5e9 < 60 * 1024 * 0.5e9 / 8
-    assert paths["sram"] > 12 * (96 + 112) * 2 * 1.05e9
-    assert paths["host_link"] == 14e9
+    assert paths["sram"] > 8 * (120 + 128) * 2 * 1.05e9
+    assert paths["host_link"] == 12e9
     area = book.area_mm2(m)
-    assert area["links"] == pytest.approx(17 * 0.63)
+    assert area["links"] == pytest.approx(13 * 0.63)
     assert area["memory_interface"] == pytest.approx(2 * 10.04)
-    assert sum(area.values()) == pytest.approx(116.27690048)
-    footprint = (3596 * 0.003) ** 2
-    assert 0.104 < footprint - sum(area.values()) < 0.105
+    assert sum(area.values()) == pytest.approx(111.699999872)
+    footprint = (5292 * 0.002) ** 2
+    assert 0.321 < footprint - sum(area.values()) < 0.322
     assert book.static_w == math.ceil(footprint * 55 / 4) / 100
-    for width in (96, 104, 112):
-        d = sizing.vary(m, "peak.bf16", FOLD_PEAK * width / 96)
+    for width in (112, 120, 128):
+        d = sizing.vary(m, "peak.bf16", FOLD_PEAK * width / 112)
         actual = max(footprint, sum(book.area_mm2(d).values()))
         assert book.breakdown(d)["area_mm2"] == pytest.approx(actual)
         assert f["bill"](actual) == pytest.approx((book.bonded_sites(actual), book.cost(d)))
-    assert f["bill"](footprint) == pytest.approx((488, 438.132248576))
-    assert f["bill"](footprint, 4988, layers=4)[1] == pytest.approx(498.351143)
-    assert f["bill"](footprint, 4988, layers=4, independent=True)[1] == pytest.approx(705.017974)
-    assert f["layout"](531, fixed_grid=True)[0] == 3780
-    assert f["bill"](footprint, independent=True)[1] == pytest.approx(551.613844)
+    assert f["bill"](footprint) == pytest.approx((508, 420.209867838))
+    assert f["bill"](10.788**2, 4988, layers=4)[1] == pytest.approx(498.351143)
+    assert f["bill"](10.788**2, 4988, layers=4, independent=True)[1] == pytest.approx(705.017974)
+    assert f["layout"](531, fixed_grid=True)[0] == 5600
+    assert f["bill"](footprint, independent=True)[1] == pytest.approx(525.472065781)
+
+
+def test_two_way_ring_matches_engine() -> None:
+    m = machine.load(HERE / "folded.yaml").data
+    rounds, chunk, sent = runpy.run_path(str(HERE / "fold.py"))["ring_traffic"]()
+    assert (rounds, chunk, sent) == (6, 65536, 786432)
+    port = 6 * 12e9
+    assert m["topology"][0]["bytes_per_s"] == 2 * port
+    latency = m["topology"][0]["hop_ns"] * 1e-9
+    one_reduce = rounds * (latency + chunk / port)
+    assert one_reduce < latency + 3 * 32 * 8192 * 2 / (2 * port)
+    layers = _step(m)["layers"]
+    assert len(layers) == 80
+    assert all(layer["t_sync"] == pytest.approx(2 * one_reduce, abs=1e-12) for layer in layers)
 
 
 def test_folded_grid() -> None:
     saved = json.loads((HERE / "folded.json").read_bytes())
     assert saved["prices_sha256"] == hashlib.sha256(FOLD_PRICES.read_bytes()).hexdigest()
-    assert saved["grids"] == [[2, 4, 8], [FOLD_PEAK * w / 96 for w in (80, 88, 96, 104, 112)]]
+    assert saved["grids"] == [[2, 4, 8], [FOLD_PEAK * w / 112 for w in (96, 104, 112, 120, 128)]]
     m = machine.load(HERE / "folded.yaml").data
     book = load_silicon(FOLD_PRICES)
     measured = {}
     for count, peak in itertools.product(*saved["grids"]):
         d = sizing.vary(sizing.vary(m, "level.card.devices", int(count)), "peak.bf16", peak)
         assert not book.excluded(d)
-        # At the slowest eight-device point the planner chooses two TP4 replicas.
-        replicas = 2 if count == 8 and peak == saved["grids"][1][0] else 1
-        step = _step(d, expected_dp=replicas)
+        step = _step(d)
         assert (step["capacity_used"]["host"] > 0) == (count == 2)
         measured[count, peak] = book.cost(d), step["tpot"]
     assert len(measured) == 15
@@ -241,16 +255,16 @@ def test_folded_margin() -> None:
     # Stress realized rates on already purchased hardware. Do not reprice.
     def slow(width: int, factor: float) -> float:
         d = sizing.vary(m, "tier.stacked_dram.read_bytes_per_s", 3.75e12 * factor)
-        d = sizing.vary(d, "level.card.bytes_per_s", 112e9 * factor)
-        d = sizing.vary(d, "peak.bf16", FOLD_PEAK * width / 96 * factor)
+        d = sizing.vary(d, "level.card.bytes_per_s", 144e9 * factor)
+        d = sizing.vary(d, "peak.bf16", FOLD_PEAK * width / 112 * factor)
         return float(_step(d)["tpot"])
 
     for width, times in (
-        (96, (10.0073, 10.7856)),
-        (104, (9.4220, 10.1482)),
-        (112, (8.9203, 9.6020)),
+        (112, (9.96996, 10.74489)),
+        (120, (9.44820, 10.17676)),
+        (128, (8.99167, 9.67964)),
     ):
         assert [1000 * slow(width, v) for v in (0.98, 0.90)] == pytest.approx(times, abs=5e-5)
-    assert slow(96, 0.98) > 0.010 > slow(96, 0.985)
-    assert slow(104, 0.90) > 0.010 > slow(104, 0.95)
-    assert slow(112, 0.85) > 0.010 > slow(112, 0.90)
+    assert slow(112, 0.976) > 0.010 > slow(112, 0.977)
+    assert slow(120, 0.90) > 0.010 > slow(120, 0.95)
+    assert slow(128, 0.85) > 0.010 > slow(128, 0.90)

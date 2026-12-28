@@ -2,52 +2,46 @@
 
 [Machine](folded.yaml) · [Silicon inputs](../../silicon/n7-folded-pairs.yaml) · [Sizing result](folded.json) · [Address replay](fold.py) · [Tests](../../tests/python/test_n7_paired_planes.py)
 
-**$438.13 per card at 9.8322 ms/token.** This is the lower-cost point
-in the [paired-plane study](README.md). Both cards store 93,600 MiB,
-have 240 independent buses and provide 15 TB/s of aggregate stack reads.
-Both run Llama-3.1-70B with FP8 weights and KV, BF16 compute, batch 32,
-context 4,096 and one group in flight. Folding turns an eight-device TP8 card
-into a four-device TP4 card and saves $60.91. Each package now handles two
-KV heads. The selected configuration has **only 0.104 mm² of spare logic
-area** and misses 10 ms if all three delivery rates fall 2%.
+**$420.21 per card at 9.7956 ms/token.** The [eight-device control](README.md)
+stores the same 93,600 MiB on the same 240 buses at 15 TB/s aggregate.
+Folding each pair of stacks into one TP4 device saves $78.83 per card.
+Both designs run Llama-3.1-70B with FP8 weights and KV, BF16 compute,
+32 concurrent requests, context 4,096 and one group in flight.
 
-The machine is hypothetical. The scorer counts zero assumed figures in
-the silicon file. Of the 36 figures, 24 are estimates, ten cite papers
-and two cite vendor documents. Four use range midpoints. Density, layout,
-sustained bandwidth and thermal feasibility need physical validation.
+The machine is hypothetical. The scorer counts zero assumed silicon
+figures. Of 36 figures, 24 are estimates, ten cite papers and two cite
+vendor documents. Four use range midpoints. The plan has **0.321 mm²
+of logic headroom**. A drop in yield from 95% to 94.74% per bond would
+consume nearly all the advantage of the finer pitch.
 
-## Where the price difference comes from
+## What changed
 
-[#437](https://github.com/inferphysics/lamport/pull/437) and
-[#440](https://github.com/inferphysics/lamport/pull/440) motivated a
-four-device control. In particular, [#440 at 3264511](https://github.com/xieshubin2020/lamport/tree/3264511fc822f227770e5700536ed70350cb3280/experiments/kv_stripes)
-has the **same die side** and the same number of wafer sites as this
-fold. I reproduced its $498.35 and 9.4411 ms with the same upstream
-engine at `f92ef20`. That makes the cost comparison unusually direct.
+The [first fold](https://github.com/Neutize/lamport/blob/be35d54c1607dfb2190ae3c482c1a48ab52f0739/experiments/paired_planes/FOLD.md)
+removed one wafer and one bonding step from the four-device geometry
+of [#440](https://github.com/xieshubin2020/lamport/tree/3264511fc822f227770e5700536ed70350cb3280/experiments/kv_stripes).
+Both had 488 bonded sites. This revision keeps the page mapping and
+changes the central wiring, ring schedule and arrays.
 
-| Per stack | Two planes | #440 | Folded |
-| --- | ---: | ---: | ---: |
-| Devices per card | 8 | 4 | 4 |
-| Channels | 30 | 58 | 60 |
-| Planes × banks per channel per plane | 2 × 78 | 4 × 40 | 3 × 52 |
-| Capacity (MiB) | 11,700 | 23,200 | 23,400 |
-| Side (mm) | 9.288 | 10.788 | 10.788 |
-| Bonded sites per wafer | 665 | 488 | 488 |
-| DRAM wafer ($) | 5,992 | 4,988 | 5,992 |
-| Card ($) | 499.04 | 498.35 | 438.13 |
+| Per device | TP8 control | #440 | First fold | This fold |
+| --- | ---: | ---: | ---: | ---: |
+| Channels | 30 | 58 | 60 | 60 |
+| Planes × banks per channel per plane | 2 × 78 | 4 × 40 | 3 × 52 | 3 × 52 |
+| Capacity (MiB) | 11,700 | 23,200 | 23,400 | 23,400 |
+| Side (mm) | 9.288 | 10.788 | 10.788 | 10.584 |
+| Bonded sites per wafer | 665 | 488 | 488 | 508 |
+| DRAM wafer ($) | 5,992 | 4,988 | 5,992 | 5,992 |
+| Whole card ($) | 499.04 | 498.35 | 438.13 | 420.21 |
 
-On a four-device card, the DRAM and bonding bill per wafer set falls
-from 4 × ($4,988 + $1,000) to 3 × ($5,992 + $1,000). One fewer bonding
-step also removes a factor of 0.95 from the yield denominator. At fixed
-footprint and yields the fold breaks even with #440 at $7,656.49 per
-DRAM wafer. The $5,992 proxy and the density projection have separate
-sources, explained in the [baseline](README.md#where-the-savings-come-from).
+The [split-row design in #437](https://github.com/strongkeep-debug/lamport/blob/1d0a364d4e51c800123d9ae62769e6c796a9cca7/experiments/split_rows/README.md)
+pointed me to Arnaud's thin-TSV process and uses 12 GB/s per serial
+lane. I reproduced its $423.60 at 9.8601 ms on the same engine. Here
+one full-width bus serves both groups, the two ring directions work in
+parallel and the memory density remains the [original LPDDR6 proxy](README.md#where-the-savings-come-from).
 
-[Lamport's model](../../python/lamport/silicon.py) charges the DRAM
-wafer and defect yield factor once per stack. If instead every DRAM
-plane has to yield independently, the four-device totals become $551.61
-for the fold and $705.02 for #440. That is a sensitivity calculation.
-Neither number is the contest score.
+[Lamport](../../python/lamport/silicon.py) applies the DRAM wafer yield
+and defect factor once per stack. Requiring all three planes to yield
+independently raises this estimate to $525.47 per card. That sensitivity
+is outside the score.
 
 ## Retaining the request distribution
 
@@ -111,63 +105,101 @@ Without that extra scale allowance the all-stack capacity runs through
 context 4,326 at batch 32 (320 pages per added token across the batch).
 Using SRAM extends it to 4,332. At 4,333 the default plan touches host.
 
-The 3 µm grid and 1,280 × 2 KiB bank come from
-[ATLAS](https://arxiv.org/pdf/2604.08044#page=7). At the
-[projected 590 Mb/mm²](https://newsletter.semianalysis.com/p/isscc-2026-nvidia-and-broadcom-cpo),
-a bank needs at least 3,950 sites. Use 59 × 67. Arrange four banks
-across and 13 down, grouped into six and seven rows. Each group has
-a 236 × 14 band for 1,024 data sites, as many each for supply and
-return, and 232 spare sites. Both bands on all three planes tap the
-same bus. Tile 15 channels across and four down, requiring 3,540 × 3,596
-sites. The enclosing square measures 116.380944 mm². The script
-minimizes the side over integral bank widths and factor pairs of 60
-for this regular, unrotated tile with at least 192 spare sites per band.
+Each channel places four banks across and thirteen down. The first
+six rows carry the 24-bank group. The last seven carry the 28-bank
+group. Put **one shared band** between them. Only one group on one
+plane drives the 1,024-bit channel at a time. The change saves pad
+area without changing the bank addresses or multiplying throughput.
 
-Holding the 15 × 4 grid and resizing the banks, a 5% density shortfall
-costs $466.38, a 10% shortfall $489.15. Changing the grid can lower
-those estimates to $461.00 and $485.60, respectively. The latter needs
-a 314 × 14 bank, an extreme aspect ratio. These are packing bounds.
-Routing, redundancy, refresh and via keep-outs could raise the cost.
+[ATLAS, Fig. 3 and Table 3](https://arxiv.org/pdf/2604.08044#page=7)
+gives the 1,280 × 2 KiB bank and a pitch at or below 3 µm.
+[Arnaud et al.](https://doi.org/10.1557/mrc.2020.77) describe
+wafer-to-wafer bonds at 1–4 µm and a 2 µm thin-TSV process for a
+three-wafer stack. The proposed four-wafer assembly needs both
+at 2 µm. Its cost, cooling, routing and yield remain unverified.
 
-## Delivery and area tests
+At the [projected 590 Mb/mm²](https://newsletter.semianalysis.com/p/isscc-2026-nvidia-and-broadcom-cpo),
+one bank needs at least 8,887 sites of 2 × 2 µm. Use 88 × 101.
+A 352 × 10 band allows 1,024 sites each for data, supply and return
+plus 448 for other uses. A channel occupies 352 × 1,323 sites.
+Fifteen across and four down fit inside a square of 5,292 sites,
+**112.021056 mm²**. The longest group extends 1.414 mm from the band.
+The [search](fold.py) also tries every factor pair of 60. A 30 × 2
+grid using 44 × 202 banks would save seven cents but double that span.
 
-[ATLAS, Table 4](https://arxiv.org/pdf/2604.08044#page=10) shows
-10.04 mm² of memory control per Stratum core, 32 channels and 2 TB/s.
-Budget two controllers, each using 30 channels at 62.5 GB/s. The
-0.5 Gb/s per data site ceiling gives 64 GB/s per bus before losses.
-Two ring neighbors each get eight [112 Gb/s lanes](https://doi.org/10.1109/JSSC.2023.3313524).
-One more lane serves the host. All 17 lanes cost 10.71 mm² in total.
+The following controls keep the new logic and rates constant. Allow
+the grid to change on the two-band controls.
 
-Each device uses twelve BF16 arrays of 96 rows, two operations per MAC
-and the [TPUv4i clock](https://www.cs.cmu.edu/~18742/papers/Jouppi2021.pdf#page=2)
-of 1.05 GHz. Supplying both edges at the widest point takes
-12 × (96 + 112) × 2 B × 1.05 GHz = 5.2416 TB/s of the 6 TB/s SRAM
-target before partial sums. The score includes the logical machine
-only. The physical replay does not change allocator behavior or TPOT.
+| Pitch | Bands per channel | Grid | Die side (mm) | Sites | Card ($) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 µm | 2 | 15 × 4 | 10.788 | 488 | 438.13 |
+| 3 µm | 1 | 15 × 4 | 10.620 | 504 | 423.60 |
+| 2 µm | 2 | 10 × 6 | 10.640 | 502 | 425.35 |
+| 2 µm | 1 | 15 × 4 | 10.584 | 508 | 420.21 |
+
+Against the 3 µm single band the finer pitch saves $3.39. Either
+a DRAM wafer price of $6,090.21 or a per-bond yield of 94.739% on the
+2 µm stack consumes that saving, varying one input at a time. The
+yield calculation removes the package charge before applying three
+bond factors. The nominal bank needs 589.883 Mb/mm². Resizing it on
+the 15 × 4 grid at 5% or 10% below 590 raises cost to $447.77 or
+$476.21. Extra space for refresh, keep-outs or spares has a real cost.
+
+## Two ring directions, one bandwidth budget
+
+Use two six-lane ports and one host lane. A
+[112 Gb/s RX/TX pair](https://doi.org/10.1109/JSSC.2023.3313524)
+carries 12 GB/s per direction after reserving 2 GB/s from the raw 14.
+Split the message into disjoint halves as in
+[Laskar et al., Fig. 2](https://people.it.tamu.edu/~abdullah.muzahid/files/hpca24.pdf#page=5).
+Send one half clockwise and the other counterclockwise. Each device
+injects **2 × 72 = 144 GB/s**. This counts outgoing bytes once.
+Each port must sustain simultaneous sends and receives.
+
+A 32 × 8,192 BF16 message is 524,288 bytes. Each half is divided
+into four 65,536-byte chunks. Three reduce-scatter rounds and three
+all-gather rounds send 786,432 bytes per device in total. At 200 ns
+per hop the time for one reduction is
+`6 × (200 ns + 65,536 B / 72 GB/s) = 6,661.33 ns`. The
+[replay](fold.py) tracks each source rank in every chunk, checking
+that contributions never overlap during reduction and that every
+rank receives both complete halves. The [test](../../tests/python/test_n7_paired_planes.py)
+matches two reductions against the engine's synchronization time in
+**all 80 layers**. A single available direction at 72 GB/s would
+raise TPOT to 10.6694 ms.
+
+## Delivery and logic area
+
+Budget two [ATLAS controllers](https://arxiv.org/pdf/2604.08044#page=10),
+each using 30 of 32 channels at 62.5 GB/s. The pin ceiling at
+0.5 Gb/s is 64 GB/s per channel. Eight 120-row BF16 arrays use two
+operations per MAC at the [TPUv4i clock](https://www.cs.cmu.edu/~18742/papers/Jouppi2021.pdf#page=2)
+of 1.05 GHz. Feeding both edges at the widest point takes
+8 × (120 + 128) × 2 B × 1.05 GHz = 4.1664 TB/s of the 6 TB/s SRAM
+target before partial sums.
 
 | Columns | TFLOP/s | Logic mm² | Card $ | TPOT ms | At 98% | At 90% |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 80 | 193.5360 | 103.936 | 438.13 | 11.3236 | | |
-| 88 | 212.8896 | 110.106 | 438.13 | 10.5101 | | |
-| 96 | 232.2432 | 116.277 | 438.13 | 9.8322 | 10.0073 | 10.7856 |
-| 104 | 251.5968 | 122.448 | 463.17 | 9.2586 | 9.4220 | 10.1482 |
-| 112 | 270.9504 | 128.618 | 489.17 | 8.7670 | 8.9203 | 9.6020 |
+| 96 | 193.536 | 101.416 | 420.21 | 11.0739 | 11.2743 | 12.1652 |
+| 104 | 209.664 | 106.558 | 420.21 | 10.3856 | 10.5720 | 11.4004 |
+| 112 | 225.792 | 111.700 | 420.21 | 9.7956 | 9.9700 | 10.7449 |
+| 120 | 241.920 | 116.842 | 440.02 | 9.2843 | 9.4482 | 10.1768 |
+| 128 | 258.048 | 121.984 | 461.09 | 8.8369 | 8.9917 | 9.6796 |
 
-The last two columns give TPOT in ms after reducing BF16 throughput, stack read
-bandwidth and ring bandwidth at fixed purchase cost. The **112-column**
-point gives a 10% delivery margin at a $51.03 premium. The grid search
-evaluates nine of 15 points. The tests replay all 15 separately.
-Two devices spill to host. Eight cost at least $876.26.
+The last two columns scale compute, stack reads and ring bandwidth
+together at fixed purchase cost. The 112-column configuration clears
+10 ms at 97.7% and misses at 97.6%. With eight jobs the sizing run evaluates eleven
+points. The tests replay all fifteen. Two devices spill to host.
+Eight cost at least $840.42.
 
-The 96-column design uses 74.048 mm² of arrays, 2.298 mm² of SRAM,
-9.14 mm² fixed, 20.08 mm² of memory control and 10.71 mm² of links.
-The model gives 108.73 W per device. The array proxy excludes vector
-and sequencer area. The fixed allowance has to cover unpriced support
-logic. An extra 10 mm² raises the price to $479.66 and 15 mm² to
-$501.29. A stress case adding two complete sets of ATLAS vector,
-core-control and network areas (2 × (1.25 + 3.67 + 6.60) mm²) above
-the fixed allocation reaches $536.64. This is why the low price
-depends on integration as well as density.
+At 112 columns the 111.700 mm² logic allocation comprises 71.992 mm²
+of arrays, 2.298 mm² of SRAM, 9.14 mm² fixed, 20.08 mm² of memory
+control and 8.19 mm² for thirteen lanes. The model gives 104.06 W per
+device. The array proxy excludes vector and sequencer area. Support
+logic, local arbitration and buffering must fit in the fixed allowance
+or unused space. One additional mm² beyond the logic allocation raises
+cost to $422.83. An extra 10 mm² takes it to $460.01. The page and
+ring replays do not change the score.
 
 ## Reproduce
 
@@ -178,8 +210,8 @@ uv run --no-sync lamport check experiments/paired_planes/folded.yaml
 uv run --no-sync lamport size --model models/llama-3.1-70b \
   --machine experiments/paired_planes/folded.yaml --prices silicon/n7-folded-pairs.yaml \
   --tpot-target-ms 10 --concurrency 32 --context 4096 --weights fp8 --kv fp8 \
-  --compute bf16 --mode engine --jobs 2 --vary level.card.devices=2,4,8 \
-  --vary peak.bf16=193.5360e12,212.8896e12,232.2432e12,251.5968e12,270.9504e12 \
+  --compute bf16 --mode engine --jobs 8 --vary level.card.devices=2,4,8 \
+  --vary peak.bf16=193.536e12,209.664e12,225.792e12,241.92e12,258.048e12 \
   -o /tmp/lamport-folded.json
 uv run --no-sync python experiments/hackathon/score.py chip \
   /tmp/lamport-folded.json silicon/n7-folded-pairs.yaml
