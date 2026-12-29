@@ -28,7 +28,7 @@
           4.0,
           212992000000000.0
         ],
-        "cost": 282.4665820666073,
+        "cost": 239.45565808014268,
         "tpot_s": 0.009928843369963365,
         "split": {
           "tp": 4,
@@ -47,7 +47,7 @@
           "direction": "down",
           "value": 2.0,
           "tpot_s": null,
-          "cost_delta": -141.23329103330366,
+          "cost_delta": -119.72782904007134,
           "binding": true
         },
         {
@@ -55,7 +55,7 @@
           "direction": "up",
           "value": 8.0,
           "tpot_s": 0.006210510573870581,
-          "cost_delta": 282.4665820666073,
+          "cost_delta": 239.45565808014268,
           "binding": false
         },
         {
@@ -70,8 +70,8 @@
           "param": "peak.bf16",
           "direction": "up",
           "value": 221184000000000.0,
-          "tpot_s": 0.009853544643529721,
-          "cost_delta": 5.488456348694513,
+          "tpot_s": 0.00962770596119929,
+          "cost_delta": 5.44102506077553,
           "binding": false
         }
       ],
@@ -84,7 +84,7 @@
         2.0,
         229376000000000.0
       ],
-      "cost": 146.85230018208648,
+      "cost": 125.30400338900378,
       "tpot_s": null,
       "split": null,
       "bottleneck": null,
@@ -96,8 +96,8 @@
         4.0,
         229376000000000.0
       ],
-      "cost": 293.70460036417296,
-      "tpot_s": 0.009849666911103418,
+      "cost": 250.60800677800756,
+      "tpot_s": 0.009348078367346933,
       "split": {
         "tp": 4,
         "dp": 1,
@@ -105,7 +105,7 @@
         "expert_parallel": false,
         "groups_in_flight": 1
       },
-      "bottleneck": "read:stack",
+      "bottleneck": "compute",
       "ttft_s": null,
       "excluded": null
     },
@@ -114,8 +114,8 @@
         8.0,
         229376000000000.0
       ],
-      "cost": 587.4092007283459,
-      "tpot_s": 0.006175153756869989,
+      "cost": 501.2160135560151,
+      "tpot_s": 0.005920128072562353,
       "split": {
         "tp": 8,
         "dp": 1,
@@ -123,7 +123,7 @@
         "expert_parallel": false,
         "groups_in_flight": 1
       },
-      "bottleneck": "read:stack",
+      "bottleneck": "compute",
       "ttft_s": null,
       "excluded": null
     },
@@ -132,7 +132,7 @@
         4.0,
         196608000000000.0
       ],
-      "cost": 282.4665820666073,
+      "cost": 239.45565808014268,
       "tpot_s": 0.010606402539682539,
       "split": {
         "tp": 4,
@@ -150,7 +150,7 @@
         4.0,
         204800000000000.0
       ],
-      "cost": 282.4665820666073,
+      "cost": 239.45565808014268,
       "tpot_s": 0.010254071771428574,
       "split": {
         "tp": 4,
@@ -168,7 +168,7 @@
         4.0,
         212992000000000.0
       ],
-      "cost": 282.4665820666073,
+      "cost": 239.45565808014268,
       "tpot_s": 0.009928843369963365,
       "split": {
         "tp": 4,
@@ -186,8 +186,8 @@
         4.0,
         221184000000000.0
       ],
-      "cost": 287.95503841530183,
-      "tpot_s": 0.009853544643529721,
+      "cost": 244.8966831409182,
+      "tpot_s": 0.00962770596119929,
       "split": {
         "tp": 4,
         "dp": 1,
@@ -195,7 +195,7 @@
         "expert_parallel": false,
         "groups_in_flight": 1
       },
-      "bottleneck": "read:stack",
+      "bottleneck": "compute",
       "ttft_s": null,
       "excluded": null
     },
@@ -204,7 +204,7 @@
         2.0,
         212992000000000.0
       ],
-      "cost": 141.23329103330366,
+      "cost": 119.72782904007134,
       "tpot_s": null,
       "split": null,
       "bottleneck": null,
@@ -216,7 +216,7 @@
         8.0,
         212992000000000.0
       ],
-      "cost": 564.9331641332146,
+      "cost": 478.91131616028537,
       "tpot_s": 0.006210510573870581,
       "split": {
         "tp": 8,
@@ -234,5 +234,5 @@
   "ttft_target_s": null,
   "prompt_tokens": null,
   "calibration_sha256": null,
-  "prices_sha256": "a71c4d086c3576e4feebd5d84428faedba3f0f9851390c9e58b83d081956fa39"
+  "prices_sha256": "e6236fc37d73f1885cb44c9abbc324455ffeda3fba684f402085ab90edb9e18b"
 }

@@ -1,4 +1,4 @@
-"""Timing and placement audit for the TP4 parallel ring. Integer ns and 4 KiB pages."""
+"""Timing, placement and cost audit of the TP4 card. Integer ns, pages of 4 KiB."""
 
 from __future__ import annotations
 
@@ -6,18 +6,70 @@ from functools import lru_cache
 from math import ceil, floor, pi, sqrt
 from typing import NamedTuple
 
-PORTS = 48
-ACTIVE = 8388  # um inside the seal
+PORTS = 32
+ACTIVE = 8076  # um inside the seal
 SIDE = ACTIVE + 2 * 24
-LINE = 100  # 25 pairs on each of four planes
-ROWS = 1178  # of 1240, with 5% held back
+ROWS = 1290
+LINE = 144  # two groups of 18 bank pairs per plane, four planes
+GROUPS = ROWS * 8
+AREA = (SIDE / 1000) ** 2
+DENSITY = 0.59  # projected Gb per mm2 of the full DRAM die
 
 
-def screen(area: float, planes: int = 4) -> float:
-    """One post-bond screen, charged before yield. Round up once to cents."""
-    seconds = 6 * area / 50
-    rate = 0.0382 * 321.943 / 218.056
-    return ceil(100 * seconds * rate * (1 + planes + planes)) / 100
+def locate(port: int, stripe: int) -> tuple[int, int, int, int, int]:
+    """Physical row, plane, band, distance in bank rows and bank column."""
+    band, offset = divmod(port, 16)
+    row, stripe = divmod(stripe, LINE)
+    group, within = divmod(stripe, 18)
+    half, plane = divmod(group, 4)
+    distance, column = divmod(18 * half + within, 4)
+    return row, plane, band, distance, 4 * offset + column
+
+
+# One interval for logic. Two per plane spread across the array ports.
+# The separate line tests use one hundredth of an interval per bond.
+ARRAY = 44 * 4 * 36 * ROWS
+LINKS = 2 * 1024 * 2 * 4 * PORTS + 16
+BLOCK = 65536
+
+
+def screen(area: float, intervals: float = 1 + 8 / PORTS + 4 / 100) -> float:
+    """Tester time billed per diced stack before yield. Round up to cents."""
+    return ceil(100 * (0.0382 * 321.943 / 218.056) * (6 * area / 50) * intervals) / 100
+
+
+def sweep_ns(operations: int, slot: int = 200, refresh: int = 100) -> int:
+    """Full refresh after each block, including the last partial one."""
+    return operations * slot + ceil(operations / BLOCK) * GROUPS * refresh
+
+
+def enclosure(
+    *, density: float = DENSITY, fraction: float = 0.83, logic: float = 0.0, pitch: int = 3
+) -> int:
+    """Side in um without reducing the nominal field, bank or guard dimensions.
+
+    Keep two bands. Repack 288 groups per field without splitting a group.
+    Search bank width in 0.1 um steps from 126.18, height rounded up
+    to 0.1 um, aspect ratio at most 2:1. Rewiring is not priced here.
+    """
+    area = ROWS * 2048 * 8 * fraction * 1e6 / (density * 2**30)
+    min_logic = 14.275 + 0.16 + 26 * 1.375 + 3.66 + 10 + 0.274 * 4.718592
+    # Keep both dimensions of the field coupled. Increasing the
+    # number of groups across can make the field shallower.
+    fields = set()
+    for across in range(1, 289):
+        width = 16 * max(504, (13 * across + 2) * pitch) + 12
+        depth = max(78, (ceil(288 / across) + 2) * pitch)
+        if not any(x <= width and y <= depth for x, y in fields):
+            fields.add((width, depth))
+    sides = []
+    for w in range(12618, 100 * ceil(sqrt(2 * area)) + 1, 10):
+        h = max(2198, ceil(area * 1000 / w))
+        if max(w, 10 * h) <= min(2 * w, 20 * h):
+            sides.extend(
+                max(64 * w + 48, 100 * x, 360 * h + 200 * (y + 2) + 320) for x, y in fields
+            )
+    return max(ACTIVE, ceil(min(sides) / 100), ceil(1000 * sqrt(min_logic + logic))) + 48
 
 
 def wafer_rows() -> list[int]:
@@ -29,13 +81,6 @@ def wafer_rows() -> list[int]:
         2 * sum((x * x + y * y) * pitch**2 <= 147000**2 for x in range(1, n + 1))
         for y in range(1, n + 1)
     ]
-
-
-def sweep_ns(operations: int) -> int:
-    """One port at a time. Alternate at most 15 ms of work and a full refresh."""
-    access = 100 + 64
-    per_block = 15_000_000 // access
-    return operations * access + ceil(operations / per_block) * 1240 * 4 * 2 * 100
 
 
 def bill(
@@ -55,52 +100,14 @@ def bill(
     memory = 0.975 * (1 + 0.08 * area / 1000) ** -10
     good = logic * memory ** (planes if independent else 1) * 0.95**planes * 0.99
     gross = (9500 + (5992 + 1000) * planes) / sites
-    charge = screen(area, planes) if test is None else test
+    charge = screen(area) if test is None else test
     return sites, stacks * ((gross + charge) / good + 0.025253 * area)
-
-
-def columns(row: int) -> list[int]:
-    """Port owning each of the 50 mirrored bank pairs in one row of a band."""
-    return [p for p in range(16) for _ in range(3 + (p // 2 == row))]
-
-
-def locate(port: int, stripe: int) -> tuple[int, int, int]:
-    """Return row, plane and pair index (numbered near to far)."""
-    row, offset = divmod(stripe, LINE)
-    plane, pair = divmod(offset, 13) if offset < 52 else divmod(offset - 52, 12)
-    # The half with the extra pair opens first, irrespective of its distance.
-    far = port % 16 >= 8
-    if (offset < 52) == far:
-        pair += 12 if far else 13
-    return row, plane, pair
-
-
-def enclosure(
-    *, gain: float = 1.30, fraction: float = 0.83, extra_logic: float = 0, pitch: int = 3
-) -> int:
-    """Side in um, keeping all three bands, 50 columns and 288 via groups.
-
-    Let the bank aspect ratio change within 2:1. Via groups can move
-    between rows but their 13 sites stay together. Keep the original
-    clearance at the edges and between successive bands.
-    """
-    bank = 37.47e6 * fraction * (1240 * 2048) / (2**31 * gain)
-    logic = ceil(1000 * sqrt(70.265204032 + extra_logic))
-    best = []
-    for across in range(1, 289):
-        width = 16 * (13 * across + 2) * pitch + 36
-        lane = (ceil(288 / across) + 2) * pitch + 1
-        for h in range(ceil(sqrt(bank / 2)), ceil(sqrt(2 * bank)) + 1):
-            w = ceil(bank / h)
-            if max(w, h) <= 2 * min(w, h):
-                best.append(max(ACTIVE, logic, width, 50 * w, 3 * (16 * h + lane)))
-    return min(best) + 2 * 24
 
 
 class Design(NamedTuple):
     slots: int = 16
     act: int = 100
-    lookahead: int = 40
+    transfer: int = 32
     refresh: int = 100
     ghz: float = 2.0
     tick: int = 178
@@ -117,8 +124,8 @@ class Design(NamedTuple):
 
 
 def openings(start: int, count: int) -> list[bool]:
-    """One 13-pair and one 12-pair visit per plane."""
-    return [i == 0 or (start + i) % LINE in (0, 13, 26, 39, 52, 64, 76, 88) for i in range(count)]
+    """Two visits per plane, 18 pages each."""
+    return [i == 0 or (start + i) % 18 == 0 for i in range(count)]
 
 
 class Transfer(NamedTuple):
@@ -185,21 +192,20 @@ def stream(c: Design, phase: int, steps: list[Transfer]) -> tuple[int, list[int]
             raise ValueError("one packet needs more stripe slots")
         for s in range(len(writes), last + 1):
             credit = free[s - c.slots] + 2 if s >= c.slots else 0
-            next_issue = writes[-1] + 64 if writes else 0
+            next_issue = writes[-1] + c.transfer if writes else 0
             if resume or rows[s]:
-                # ACT waits for a free slot and cannot precede the last
-                # stripe of the previous group. Never overlap data.
-                start = max(resume, credit, next_issue - c.lookahead)
-                writes.append(max(next_issue, start + c.act))
+                # No overlap. ACT waits for the previous transfer, any
+                # intervening refresh, and a free destination in SRAM.
+                writes.append(max(resume, credit, next_issue) + c.act)
                 resume = 0
             else:
                 writes.append(max(credit, next_issue))
-        done = max(now, writes[last] + 64 + 2) + req.duration
+        done = max(now, writes[last] + c.transfer + 2) + req.duration
         for s in range(first, last + 1):
             free[s] = done
         now = done + req.tail
         if req.reduce:
-            resume = now - c.reduce() + 31 * c.refresh
+            resume = now - c.reduce() + 33 * c.refresh
     return max(now, resume), writes, free
 
 
@@ -214,20 +220,19 @@ def replay(c: Design | None = None) -> float:
         return stream(c, start, layer)[0]
 
     ns = 660_000 + 80 * 5_000
-    scales = openings(114_400 + 1336, 3)
-    ns += sum(scales) * c.act + 3 * 64 + 2  # both tables and final norm
-    ns += 32 * (c.act + 64) + c.reduce() + 128  # input lookup and distribution
+    scales = openings(171_600 + 2004, 2)
+    ns += sum(scales) * c.act + 2 * c.transfer + 2  # both tables and final norm
+    ns += 32 * (c.act + c.transfer) + c.reduce() + 128  # input lookup and distribution
     for i in range(80):
-        ns += elapsed(1430 * i % LINE) + c.act + 64  # separate, masked append
-    return (ns + stream(c, 114_400 % LINE, packets(c, True))[0]) / 1e6
+        ns += elapsed(2145 * i % LINE) + c.act + c.transfer  # separate, masked append
+    return (ns + stream(c, 171_600 % LINE, packets(c, True))[0]) / 1e6
 
 
 if __name__ == "__main__":
     for label, case in [
         ("nominal", Design()),
-        ("no early ACT", Design(lookahead=0)),
-        ("32 ns early", Design(lookahead=32)),
-        ("24 ns early", Design(lookahead=24)),
+        ("0.8 Gb/s", Design(transfer=40)),
+        ("41 ns", Design(transfer=41)),
         ("150 ns refresh", Design(refresh=150)),
         ("110 ns both", Design(act=110, refresh=110)),
         ("three slices", Design(slices=3)),
@@ -236,39 +241,37 @@ if __name__ == "__main__":
         ("eight slots", Design(slots=8)),
     ]:
         print(f"{label:16} {replay(case):.6f} ms")
-    print("Complete sites by half-row", wafer_rows(), "total", 2 * sum(wafer_rows()))
-    print(f"Two array passes {sweep_ns(20 * 48 * 25 * 1240) * 1e-9:.6f} s")
-    print(f"Interface sweep {sweep_ns(48 * 2 * 1024 * 2) * 1e-9:.6f} s")
-    print("Ring, changing one input per row")
-    for side, street, edge, test in [
-        (ACTIVE, 0.20, 5, 10.0),
-        (SIDE, 0.20, 5, 10.0),
-        (SIDE, 0.08, 5, 10.0),
-        (SIDE, 0.08, 3, 10.0),
-        (SIDE, 0.08, 3, screen((SIDE / 1000) ** 2)),
-    ]:
-        sites, usd = bill((side / 1000) ** 2, street=street, edge=edge, test=test)
-        print(f"  {side} um, street {street}, edge {edge}, test {test:.2f}: {sites}, {usd:.2f}")
-    for count, side in [(4, SIDE), (2, 11568)]:
-        area = (side / 1000) ** 2
-        fee = screen(area)
-        print(f"{count} stacks, fee per stack USD {fee:.2f}")
-        for price in [5.0, 10.0, 15.0, fee, fee * 2, fee + 5]:
-            standard = bill(area, test=price, stacks=count)[1]
-            wide = bill(area, test=price, stacks=count, edge=5)[1]
-            print(f"  test {price:.2f}, 3 mm {standard:.2f}, 5 mm {wide:.2f}")
-    for layers, side in [(4, 9012), (4, SIDE), (5, 8112)]:
-        area = (side / 1000) ** 2
-        sites, usd = bill(area, layers)
-        alt = bill(area, layers, independent=True)[1]
-        print(f"{layers} planes, {sites} sites, USD {usd:.2f}, independent DRAM USD {alt:.2f}")
+    print("Sites per half-wafer row", wafer_rows(), "total", 2 * sum(wafer_rows()))
+    for title, ops in [("arrays", ARRAY), ("lines", LINKS)]:
+        print(f"{title} {ops} slots {ceil(ops / BLOCK)} sweeps {sweep_ns(ops) / 1e9:.6f} s")
+    for stacks, depth, side in [(4, 4, SIDE), (8, 3, 6672), (4, 4, 8436), (4, 4, 8144)]:
+        a = (side / 1000) ** 2
+        print(f"TP{stacks}, {depth} planes, {side} um side")
+        tests = [
+            ("before test", 0),
+            ("serial", screen(a, 1 + 2 * depth)),
+            ("flat", 10),
+            ("three blocks", screen(a, 3)),
+            ("eight ports", screen(a, 1 + 2 * depth / 8 + depth / 100)),
+            ("all ports", screen(a, 1 + 2 * depth / (8 * depth) + depth / 100)),
+        ]
+        for label, fee in tests:
+            for independent, lost in ((False, 3), (False, 5), (True, 3)):
+                sites, usd = bill(
+                    a, depth, stacks=stacks, edge=lost, independent=independent, test=fee
+                )
+                print(
+                    f"  {label:13} {fee:.2f} edge {lost} sites {sites} "
+                    f"independent {independent!s:5} USD {usd:.2f}"
+                )
     for label, side in [
-        ("1.25x", enclosure(gain=1.25)),
-        ("1.20x", enclosure(gain=1.20)),
+        ("nominal", enclosure()),
+        ("previous density", enclosure(density=16 * 1.3 / 37.47)),
         ("full die", enclosure(fraction=1)),
-        ("4 um", enclosure(pitch=4)),
-        ("2x SRAM", enclosure(extra_logic=1.580204032)),
-        ("10% MAC tax", enclosure(extra_logic=3.575)),
-        ("extra NoC", enclosure(extra_logic=6.6)),
+        ("4 um pitch", enclosure(pitch=4)),
+        ("prior controllers", enclosure(logic=5)),
+        ("controllers at 2x", enclosure(logic=10)),
+        ("10% MAC tax", enclosure(logic=3.575)),
+        ("extra network", enclosure(logic=6.6)),
     ]:
-        print(f"{label:12} {side} um, USD {bill((side / 1000) ** 2)[1]:.2f}")
+        print(f"{label:18} {side} um, USD {bill((side / 1000) ** 2)[1]:.2f}")
