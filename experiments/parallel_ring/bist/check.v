@@ -9,28 +9,30 @@ module check;
 
     // A complete memory round trip, shortening only dimensions and
     // refresh counts. The 500 MHz slot retains all 100 ticks.
-    wire [15:0] page;
+    wire [16:0] page;
+    wire [15:0] offsets;
+    wire [16:0] local_page = page + {15'b0, offsets[10+:2]};
     wire [1:0] rotation;
     wire [2:0] pattern;
     wire invert, write;
     wire [9:0] walk;
-    wire [31:0] mask;
+    wire [7:0] mask;
     wire issue, prepare, finish, refresh, done;
     wire [4:0] beat;
     wire [13:0] group_id;
     reg probe;
-    ring_timer #(.PAGES(2), .BLOCK(7), .GROUPS(3)) t(
-        clk, reset || probe, page, rotation, pattern, invert, write, walk,
+    ring_timer #(.PAGES(3), .BLOCK(8), .GROUPS(3)) t(
+        clk, reset || probe, page, offsets, rotation, pattern, invert, write, walk,
         mask, issue, prepare, finish, refresh, done, beat, group_id
     );
-    reg [1023:0] ram [0:255];
+    reg [1023:0] ram [0:383];
     wire [1023:0] word;
     wire [1:0] plane;
     wire valid, failed;
     integer slot, ticks, sweeps, refreshes, index;
     ring_lane tied(
-        clk, reset || probe, 5'd19, page, rotation, pattern, invert, write,
-        walk, mask[19], prepare, finish, 1'b1, slot >= 50 && slot < 82,
+        clk, reset || probe, 3'd5, page, offsets[10+:2], rotation, pattern, invert, write,
+        walk, mask[5], prepare, finish, 1'b1, slot >= 50 && slot < 82,
         ram[index], plane, word, valid, failed, beat
     );
     task roundtrip;
@@ -38,14 +40,14 @@ module check;
         begin
             reset = 1; probe = 0; cycle(); reset = 0;
             commands = 0; ticks = 0; sweeps = 0;
-            while (commands < 352) begin
+            while (commands < 704) begin
                 for (slot = 0; slot < 100; slot = slot + 1) begin
-                    index = (plane * 2 + page) * 32 + (slot - 50) % 32;
+                    index = (plane * 3 + local_page) * 32 + (slot - 50) % 32;
                     #1;
                     if (issue !== (slot == 0) || finish !== (slot == 99) ||
                         prepare !== (slot >= 48 && slot < 80) ||
-                        valid !== (slot >= 50 && slot < 82) ||
-                        mask !== 32'hffffffff || failed !== 0 || refresh || done)
+                        valid !== (mask[5] && slot >= 50 && slot < 82) ||
+                        $countones(mask) != 6 || failed !== 0 || refresh || done)
                         $fatal(1, "timing error at %d:%d", commands, slot);
                     if (valid) begin
                         if (write) ram[index] = word;
@@ -54,7 +56,7 @@ module check;
                     cycle(); ticks = ticks + 1;
                 end
                 commands = commands + 1;
-                if (commands % 7 == 0 || commands == 352) begin
+                if (commands % 8 == 0 || commands == 704) begin
                     for (refreshes = 0; refreshes < 150; refreshes = refreshes + 1) begin
                         if (issue || finish || valid || prepare || done ||
                             refresh !== (refreshes % 50 == 0) ||
@@ -64,15 +66,16 @@ module check;
                     sweeps = sweeps + 1;
                 end
             end
-            if (pattern !== 3 || mask !== 1 || !issue || failed || ticks != 42850)
+            if (pattern !== 3 || mask !== 1 || !issue || failed || ticks != 83600)
                 $fatal(1, "array/interface boundary");
             $display("%0d commands, %0d sweeps at full slot length", commands, sweeps);
         end
     endtask
 
     // Independent data source, including malformed responses.
-    reg [4:0] port, sample;
-    reg [15:0] addr;
+    reg [2:0] port;
+    reg [4:0] sample;
+    reg [16:0] addr;
     reg [1:0] turn;
     reg [2:0] kind;
     reg pol, selected, launch, check_ack, ack, response;
@@ -82,7 +85,7 @@ module check;
     wire [1:0] die;
     wire ready, bad;
     ring_lane lane(
-        clk, reset, port, addr, turn, kind, pol, 1'b0, line,
+        clk, reset, port, addr, 2'b0, turn, kind, pol, 1'b0, line,
         selected, launch, check_ack, ack, response, input_data,
         die, data, ready, bad, sample
     );
@@ -125,22 +128,22 @@ module check;
                 sample_lane(-1);
             end
         end
-        for (p = 0; p < 32; p = p + 1) begin
+        for (p = 0; p < 8; p = p + 1) begin
             port = p;
             for (j = 0; j < 32; j = j + 1) begin
                 sample = j;
                 turn = j % 4;
                 pol = p % 2;
-                addr = (p + j) % 3 == 0 ? 46439 : (p * 1024 + j);
+                addr = (p + j) % 3 == 0 ? 92927 : (p * 1024 + j);
                 kind = 2;
                 for (k = 0; k < 16; k = k + 1) begin
-                    label = ((((addr * 32 + p) * 4 + (p + turn) % 4) * 32 + j) * 16 + k);
+                    label = ((((addr * 8 + p) * 4 + (p + turn) % 4) * 32 + j) * 16 + k);
                     ref_word[64*k+:64] = pol ? {label, ~label} : {~label, label};
                 end
                 sample_lane(-1);
                 kind = 4;
                 for (k = 0; k < 1024; k = k + 1)
-                    ref_word[k] = (((1024 * p + k) >> (j % 16)) & 1) ^ (j >= 16) ^ pol;
+                    ref_word[k] = (((1024 * p + k) >> (j / 2)) & 1) ^ (j % 2 == 1) ^ pol;
                 sample_lane(-1);
             end
         end
@@ -148,7 +151,7 @@ module check;
         ack = 0; sample_lane(-1);
         ack = 1; response = 0; sample_lane(-1);
         selected = 0; ack = 0; sample_lane(33);
-        if (faults != 1026 || cases != 5127) $fatal(1, "counts");
+        if (faults != 1026 || cases != 3591) $fatal(1, "counts");
         $display("%0d lane cases, %0d injected faults detected", cases, faults);
         $finish;
     end

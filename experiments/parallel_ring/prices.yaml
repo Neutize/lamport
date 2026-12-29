@@ -1,9 +1,8 @@
-# Challenge 8. Derivations, placements and controls in README.md.
-# Carry over #442 wafer prices and the pricing method used by #448.
-# Prior art includes #344 (wafer inputs), #216 (organic assembly), #178
-# (TPUv4i arrays), #437 (density), #455 (clock, arrays, refresh), #454 (attention).
+# Challenge 8, Neutize with OpenAI Codex. New design from #460.
+# Prior work includes #344 (wafers), #216 (organic links), #437
+# (density), #454 (attention), #455 (FP8 circuits and screen controls).
 schema: silicon-v1
-description: "Four stacks, each with 32 ports and four planes. Each port serves 36 pairs on each plane."
+description: "N7 estimates for eight pairs of 512-bit halves at two transfers/ns per stack."
 currency: USD
 wafer:
   price:
@@ -89,12 +88,13 @@ wafer_bonded:
         https://github.com/baichen318/accel-stack/blob/77f0b31c3ad843460f0c2ec1019294529057ba33/parameter.ini
       confidence: estimate
   layer_per_area:
-    value: 92227897.42739384
+    value: 92550387.18976676
     source:
       ref: >-
-        Divide 2304 x 1290 x 2048 bytes per array die by 8.124 mm squared.
-        Active side 8.076 mm plus 24 um per edge. Two 78 um strips.
-        Bank area 126.18 x 219.8 um. Transfer the SK hynix 1c LPDDR6 projection
+        Array density per plane, including fields and edge keepout.
+        8 ports x 128 banks x 1452 rows x 2048 B / (5.736 mm)^2.
+        Each bank uses 177.7 x 175.6 um. Keep a 24 um rim and
+        a 30 um field per port. Transfer the SK hynix LPDDR6 projection
         in #455 at 0b82445. SemiAnalysis estimates 0.59 Gb/mm2. The vendor
         has announced the part without publishing its die area.
         https://news.skhynix.com/en/1c-lpddr6-development-2026/
@@ -114,24 +114,20 @@ wafer_bonded:
         Charge a bond for every wafer. No bandwidth credit for stack depth.
       confidence: estimate
   test_price:
-    value: 0.58
+    value: 0.53
     source:
       ref: >-
-        One tester site per diced stack. MC5 in Taouil et al., IDT 2013,
-        https://doi.org/10.1109/IDT.2013.6727132 for simultaneous memory BIST
-        on logic. As in #455 at b4c47c3, keep one full logic test block,
-        two blocks per plane divided by parallelism, and 0.01 block per
-        vertical interface. Use 32 ports at a time for arrays. Test the
-        interfaces serially plus simultaneous signatures. See the RTL
-        and test-time bounds in bist/README.md.
-        Use Taouil et al., ATS 2010, Secs. III and IV-A, 3.82 US cents
-        per tester second and 6 s per 50 mm2 reference die.
+        As #460. Full logic block, two test passes per array die with
+        six simultaneous ports, plus serial I/O. See the schedule and
+        fully serial sensitivity in the design. Parallelism applies to
+        independent paths following Wang et al. section 4.2.
+        https://hsienhsinlee.github.io/MARS/pub/3dic12.pdf#page=4
+        Taouil et al., ATS 2010, sections III and IV-A.
         https://pure.tue.nl/ws/portalfiles/portal/114339147/ats10.pdf#page=6
-        Index the rate by the BLS annual US city average CPI-U, 2010 to 2025,
+        Use CPI-U to translate the $0.0382/s rate from 2010 to 2025.
         https://www.bls.gov/regions/northeast/data/consumerpriceindex_us_table.htm
-        Round up to cents after (1 + 2 x 4 / 32 + 4 / 100) x (6 / 50)
-        x 8.124^2 x 0.0382 x 321.943 / 218.056.
-        Occupancy estimate. The README reprices both cards with sequential tests.
+        Round 0.0382 x 321.943 / 218.056 x (6 x 5.736^2 / 50)
+        x (1 + 8/6 + 0.04) up to cents per stack.
       confidence: estimate
   scribe_mm:
     value: 0.08
@@ -156,20 +152,17 @@ wafer_bonded:
       confidence: estimate
 area:
   fixed:
-    mm2: 15.2126
+    mm2: 11.883372544
     source:
       ref: >-
-        Li et al., ATLAS, Tables 3 and 4(a), https://arxiv.org/pdf/2604.08044#page=10
-        One sequencer (3.67 mm2), three vector units (3 x 1.25 mm2)
-        and the previous routing and common logic reserve. Keep
-        1.5 x (800 / 16 - 45.43) = 6.855 mm2 despite reducing the
-        number of ports. Charge another 0.16 mm2 for memory test logic
-        based on a predictive ASAP7 cell mapping at 40 percent utilization
-        plus 10 percent. See bist/README.md for the mapping and limitations.
-        Add 8.124^2 - 8.076^2 = 0.7776 mm2 for a 24 um rim.
-        Dialog, US20200185337A1, Background, around 20 um for the seal.
-        https://patents.google.com/patent/US20200185337A1/en
-        Keep the four additional um of margin in #455 at bcd6634.
+        Reuse ATLAS controls with two 1.25 mm2 vector blocks.
+        https://arxiv.org/pdf/2604.08044#page=10
+        3.67 + 2 x 1.25 + (800/16 - 45.43) + (5.736^2 - 5.688^2).
+        Add 0.16 mm2 for memory screen logic and 596736 input registers
+        at 0.2916 um2 and 40 percent packing, using #455 as a proxy.
+        https://github.com/strongkeep-debug/lamport/blob/a44a3d53fa25b9ec4738a0eceaf2b5602c0e0bc0/experiments/split_rows/dot/README.md
+        https://github.com/Neutize/lamport/tree/458293df19bc6f2ac354dd13e6a1a96485d38489/experiments/parallel_ring/bist
+        https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/blob/3dd5892cd1d7559b1c9a1efadd25adde5b6c2820/flow/designs/asap7/ibex/config.mk
       confidence: estimate
   sram:
     mm2: 0.274
@@ -181,33 +174,32 @@ area:
         Macro density extrapolated to multiple banks.
       confidence: estimate
   compute:
-    format: bf16
-    mm2: 167.8466796875
+    format: fp8
+    mm2: 88.023105
     per: 1e15
     source:
       ref: >-
-        TPUv4i MXU area fraction 0.11 x 400 mm2 for 4 x 128 x 128 MACs,
-        Jouppi et al., Tables 1 and 7, https://www.cs.cmu.edu/~18742/papers/Jouppi2021.pdf
-        A 32 x 64 subarray takes 1.375 mm2 for 8.192 TFLOP/s at the
-        separate 2 GHz BF16 point of Tesla D1 on N7, slide 13,
-        https://hc2024.hotchips.org/assets/program/conference/day2/17_HC2024_Tesla_TTPoE_v5.pdf#page=13
-        As in #455. The combined density and clock remain speculative.
+        Use the FP8 panel projected in #455 from simulated and routed
+        blocks. (512 x 35.424 x 35.640 + 64 x 17.712 x 55.08 +
+        128 x 35.424 x 2.70) um2 per 8.192 TFLOP/s. Predictive only.
+        https://github.com/strongkeep-debug/lamport/blob/a44a3d53fa25b9ec4738a0eceaf2b5602c0e0bc0/experiments/split_rows/dot/README.md
+        https://asap.asu.edu/
       confidence: estimate
   memory_interface:
     stacked_dram:
-      mm2: 10
-      per: 3456GB/s
+      mm2: 5.27
+      per: 1600GB/s
       source:
         ref: >-
-          Two 5 mm2 controllers each with 16 ports, following the area
-          and width of Li et al., ATLAS, Table 3 and ATLAS plot on p. 10,
-          https://arxiv.org/pdf/2604.08044#page=10. One shared 1024-bit
-          bus per port. Use the separate SK hynix HBM1 pin rate of 1 Gb/s,
-          Hot Chips 26 slide 12,
-          https://old.hotchips.org/wp-content/uploads/hc_archives/hc26/HC26-11-day1-epub/HC26.11-3-Technology-epub/HC26.11.310-HBM-Bandwidth-Kim-Hynix-Hot%20Chips%20HBM%202014%20v7.pdf#page=12
-          This extrapolates clock at fixed area. At most 121 openings
-          plus two cold restarts per 2145 stripes give at least 108 GB/s
-          per port. The README also costs larger controllers.
+          Keep one ATLAS control budget for sixteen 1024-bit slices.
+          https://arxiv.org/pdf/2604.08044#page=10
+          Use eight ports, 2 Gb/s per pin, comparable in rate only to
+          the 1.35 V point of the first 8 GB HBM2.
+          https://news.samsung.com/us/samsung-starts-producing-8-gigabyte-high-bandwidth-memory-2-highest-data-transmission-speed/
+          Allow 44 one-bit register equivalents per wire. DFFHQNx1
+          area 0.2916 um2 at 40 percent packing as in the panel study.
+          Add 8192 x 44 x 0.2916 / 400000 mm2 to 5. Round up to 0.01.
+          https://github.com/strongkeep-debug/lamport/blob/a44a3d53fa25b9ec4738a0eceaf2b5602c0e0bc0/experiments/split_rows/dot/README.md
         confidence: estimate
   links:
     mm2: 3.66
@@ -246,24 +238,28 @@ packaging:
         (https://people.iiis.tsinghua.edu.cn/~gaomy/pubs/gemini.hpca24.pdf#page=8).
 power:
   static_w:
-    value: 11.71
+    value: 15.56
     source:
       ref: >-
-        Retain the idle bound at the larger 8.144 mm side. Use
-        55 x 66.324736 / 400 W for idle, scaling by chip area from
-        Jouppi et al., Table 1, https://www.cs.cmu.edu/~18742/papers/Jouppi2021.pdf#page=2
-        The TPUv4i die is under 400 mm2, so 0.1375 W/mm2 is a lower bound.
-        Add 0.73 W control, 3 x 0.38 W vector and 1.5 x 0.48 W network even
-        at idle (Li et al., https://arxiv.org/pdf/2604.08044#page=10).
-        Round up to 0.01 W. May count some idle power twice.
+        ATLAS Table 4 and Jouppi Table 1 as reference points.
+        https://arxiv.org/pdf/2604.08044#page=10
+        https://www.cs.cmu.edu/~18742/papers/Jouppi2021.pdf#page=2
+        Budget 55 x 5.736^2 / 400 + 0.73 + 2 x 0.38 + 2 x 0.48
+        for stack idle, control, vectors and fabric. Add the input
+        and data delays at the full feed switching estimate from #455.
+        Charge 0.159937 mW per 16 bits for 596736 + 8192 x 32 bits.
+        Round up to cents of a watt.
+        https://github.com/strongkeep-debug/lamport/blob/a44a3d53fa25b9ec4738a0eceaf2b5602c0e0bc0/experiments/split_rows/dot/README.md
       confidence: estimate
   pj_per_flop:
-    format: bf16
-    value: 0.204
+    format: fp8
+    value: 0.54
     source:
       ref: >-
-        Li et al., ATLAS, Table 4 (ATLAS row, panel b, p. 10) and Table 3: 3.13 W
-        at 15.36 TFLOP/s, FP16 proxy for BF16. https://arxiv.org/pdf/2604.08044
+        Panel switching sensitivity in #455, rounded stress point
+        from the three predictive corners, including drain conversion.
+        https://github.com/strongkeep-debug/lamport/blob/a44a3d53fa25b9ec4738a0eceaf2b5602c0e0bc0/experiments/split_rows/dot/README.md
+        https://asap.asu.edu/
       confidence: estimate
   pj_per_bit:
     stacked_dram:
@@ -292,13 +288,19 @@ power:
         modeled bit, rounded up. Protocol logic is a separate risk.
       confidence: estimate
   cap_w:
-    value: 108.33
+    value: 115.78
     source:
       ref: >-
-        Using the fit of Mo et al., DeepStack, Sec. 3,
-        https://arxiv.org/pdf/2604.04750#page=6, take 65 K headroom
-        between 20 C ambient and 85 C junction at 0.56 + 4 x 0.01 K/W,
-        rounded down. Check heat density and warmer operation separately.
+        Transfer the water cooling test point in #455 to this stack.
+        At 25 C inlet and a 10 K hot spot reserve, use an 85 C ceiling.
+        https://arxiv.org/pdf/2604.08044#page=9
+        Use a 7.1 mm2 K/W area product per cooling site.
+        https://doi.org/10.1109/SEMI-THERM.2014.6892207
+        Add four hybrid interfaces at 1.2 mm2 K/W per interface
+        and 300 um of silicon at 130 W/(m K) across the full stack.
+        https://doi.org/10.3390/electronics14132682
+        https://arxiv.org/pdf/2612.32492#page=3
+        Round 50 x 5.736^2 / (7.1 + 4 x 1.2 + 300/130) down.
       confidence: estimate
 chiplets:
   max: 4

@@ -1,4 +1,7 @@
-"""Timing, placement and cost audit of the TP4 card. Integer ns, pages of 4 KiB."""
+"""Cost and timing checks for eight stacks. Integer ns, 4 KiB pages.
+
+Run with standard Python. See the adjacent README for the limits of the model.
+"""
 
 from __future__ import annotations
 
@@ -6,34 +9,32 @@ from functools import lru_cache
 from math import ceil, floor, pi, sqrt
 from typing import NamedTuple
 
-PORTS = 32
-ACTIVE = 8076  # um inside the seal
+PORTS = 8
+ROWS = 1452
+ACTIVE = 5688  # microns
 SIDE = ACTIVE + 2 * 24
-ROWS = 1290
-LINE = 144  # two groups of 18 bank pairs per plane, four planes
-GROUPS = ROWS * 8
 AREA = (SIDE / 1000) ** 2
-DENSITY = 0.59  # projected Gb per mm2 of the full DRAM die
-
-
-def locate(port: int, stripe: int) -> tuple[int, int, int, int, int]:
-    """Physical row, plane, band, distance in bank rows and bank column."""
-    band, offset = divmod(port, 16)
-    row, stripe = divmod(stripe, LINE)
-    group, within = divmod(stripe, 18)
-    half, plane = divmod(group, 4)
-    distance, column = divmod(18 * half + within, 4)
-    return row, plane, band, distance, 4 * offset + column
-
-
-# One interval for logic. Two per plane spread across the array ports.
-# The separate line tests use one hundredth of an interval per bond.
-ARRAY = 44 * 4 * 36 * ROWS
+GROUPS = ROWS * 8  # two refresh groups per row on four memory dies
+ARRAY = 44 * 4 * (64 * ROWS // 3) * 4
 LINKS = 2 * 1024 * 2 * 4 * PORTS + 16
-BLOCK = 65536
+BLOCK = 72000
+META = 19
+PAGES = META + 26112 + 8192
+STRIPES = ceil(PAGES / PORTS)
+TABLE = (16064 * 8192) // (PORTS * 4096)
 
 
-def screen(area: float, intervals: float = 1 + 8 / PORTS + 4 / 100) -> float:
+def locate(port: int, stripe: int, span: int = 32) -> tuple[int, int, int, int, int]:
+    """Row, plane, band, depth and column. Pair the banks above and below a field."""
+    band, tile = divmod(port, 4)
+    row, index = divmod(stripe, 256)
+    group, rank = divmod(index, span)
+    section, plane = divmod(group, 4)
+    depth, column = divmod(section * span + rank, 8)
+    return row, plane, band, depth, 8 * tile + column
+
+
+def screen(area: float, intervals: float = 1 + 8 / 6 + 4 / 100) -> float:
     """Tester time billed per diced stack before yield. Round up to cents."""
     return ceil(100 * (0.0382 * 321.943 / 218.056) * (6 * area / 50) * intervals) / 100
 
@@ -43,33 +44,41 @@ def sweep_ns(operations: int, slot: int = 200, refresh: int = 100) -> int:
     return operations * slot + ceil(operations / BLOCK) * GROUPS * refresh
 
 
-def enclosure(
-    *, density: float = DENSITY, fraction: float = 0.83, logic: float = 0.0, pitch: int = 3
-) -> int:
-    """Side in um without reducing the nominal field, bank or guard dimensions.
+def logic_area() -> float:
+    """Active area in mm2 before adding the seal."""
+    control = 3.67 + 2 * 1.25 + (50 - 45.43)
+    stages = 596736 * 0.2916 / 400000
+    return control + stages + 0.16 + 5.27 + 3.66 + 4.718592 * 0.274 + 114.688 * 0.088023105
 
-    Keep two bands. Repack 288 groups per field without splitting a group.
-    Search bank width in 0.1 um steps from 126.18, height rounded up
-    to 0.1 um, aspect ratio at most 2:1. Rewiring is not priced here.
+
+def enclosure(
+    *, density: float = 0.59, fraction: float = 0.83, extra: float = 0, pitch: int = 3
+) -> int:
+    """Repack the field and banks for a larger outline. No assumed shrink.
+
+    Bank dimensions are on a tenth-micron grid. Keep both field guards and
+    at least the original bank area requirement, with aspect at most 2:1.
     """
     area = ROWS * 2048 * 8 * fraction * 1e6 / (density * 2**30)
-    min_logic = 14.275 + 0.16 + 26 * 1.375 + 3.66 + 10 + 0.274 * 4.718592
-    # Keep both dimensions of the field coupled. Increasing the
-    # number of groups across can make the field shallower.
-    fields = set()
+    # A tile is eight banks wide, sixteen deep, with one field in the middle.
+    # Do not split a 13-site group across two rows of pads.
+    options: list[int] = []
     for across in range(1, 289):
-        width = 16 * max(504, (13 * across + 2) * pitch) + 12
-        depth = max(78, (ceil(288 / across) + 2) * pitch)
-        if not any(x <= width and y <= depth for x, y in fields):
-            fields.add((width, depth))
-    sides = []
-    for w in range(12618, 100 * ceil(sqrt(2 * area)) + 1, 10):
-        h = max(2198, ceil(area * 1000 / w))
-        if max(w, 10 * h) <= min(2 * w, 20 * h):
-            sides.extend(
-                max(64 * w + 48, 100 * x, 360 * h + 200 * (y + 2) + 320) for x, y in fields
-            )
-    return max(ACTIVE, ceil(min(sides) / 100), ceil(1000 * sqrt(min_logic + logic))) + 48
+        low = max(ACTIVE, ceil(1000 * sqrt(logic_area() + extra)))
+        high = low + 20000
+        while low < high:
+            side = (low + high) // 2
+            field = max(30, (ceil(288 / across) + 2) * pitch)
+            w, h = side * 10 // 32, (side - field * 2 - 8) * 10 // 32
+            # Limit each dimension by twice the other, then test area.
+            fits = min(w, 2 * h) * min(h, 2 * w) >= 100 * area
+            pads = 4 * (13 * across + 2) * pitch <= side
+            if fits and pads:
+                high = side
+            else:
+                low = side + 1
+        options.append(low)
+    return min(options) + 48
 
 
 def wafer_rows() -> list[int]:
@@ -88,7 +97,7 @@ def bill(
     planes: int = 4,
     *,
     independent: bool = False,
-    stacks: int = 4,
+    stacks: int = 8,
     street: float = 0.08,
     edge: float = 3,
     test: float | None = None,
@@ -105,173 +114,206 @@ def bill(
 
 
 class Design(NamedTuple):
-    slots: int = 16
+    slots: int = 48
     act: int = 100
-    transfer: int = 32
+    burst: int = 16
+    span: int = 32
+    advance: int = 0
+    hop: int = 100
     refresh: int = 100
-    ghz: float = 2.0
-    tick: int = 178
-    slices: int = 4
-    payload: float = 0.90
-    hop: int = 200
+    tick: int = 200
+    delivery: int = 16
+    norm: int = 640
+    append_reads: int = 0
 
-    def exchange(self, size: int) -> int:
-        """Both directions run in parallel. Each has its own transmitter and receiver."""
-        return self.hop + ceil(ceil(size / 2) / (32 * self.slices * self.payload))
+    def travel(self, count: int) -> int:
+        """One direction at 115.2 B/ns. No fractional nanoseconds."""
+        return self.hop + (count * 5 + 575) // 576
 
-    def reduce(self) -> int:
-        return 6 * self.exchange(32 * 8192 * 2 // 4) + 64
+    def reduction(self) -> int:
+        return 14 * self.travel(32768) + 96
 
-
-def openings(start: int, count: int) -> list[bool]:
-    """Two visits per plane, 18 pages each."""
-    return [i == 0 or (start + i) % 18 == 0 for i in range(count)]
+    def gather(self, panels: int) -> int:
+        return 7 * self.travel(panels * 2048) + 128
 
 
-class Transfer(NamedTuple):
+class Packet(NamedTuple):
+    name: str
     pages: int
-    duration: int  # exclusive SRAM read interval
-    tail: int = 0  # further delay before the next packet can start
-    reduce: bool = False
+    hold: int
+    drain: int = 0
+    exchange: int = 0
+    after: int = 0
 
 
-def projection(
-    c: Design, k: int, tiles: list[int], drain: int, *, head: bool = False
-) -> list[Transfer]:
-    """One page per panel for each 64 consecutive input rows."""
-    packets = []
-    inject = ceil(64 / c.ghz)
-    for width in tiles:
-        end = 8 + ceil((31 + 63 + 8) / c.ghz)
-        if head:
-            end += 3 * c.exchange(width * 32 * 64 * 2)
-        packets.extend([Transfer(width, inject)] * (k // 64 - 1))
-        packets.append(Transfer(width, inject, end))
-    packets[-1] = packets[-1]._replace(tail=packets[-1].tail + drain)
-    return packets
+def dense(c: Design, name: str, k: int, n: int) -> list[Packet]:
+    """Split the output evenly, keeping gate/up on adjacent panels."""
+    pair = 2 if name == "gate" else 1
+    blocks = n // (64 * pair)
+    waves = ceil(blocks / (14 // pair))
+    low, extra = divmod(blocks, waves)
+    steps: list[Packet] = []
+    for i in range(waves):
+        width = pair * (low + int(i < extra))
+        steps.extend([Packet(name, width, 32)] * (k // 64 - 1))
+        drain, after = 117, 0
+        sync = c.gather(width) if name == "logits" else 0
+        if i == waves - 1:
+            if name in ("qkv", "gate"):
+                drain += 192
+            if name in ("out", "down"):
+                drain += 144
+                sync = c.reduction()
+                after = c.norm if name == "out" else 0
+        steps.append(Packet(name, width, 32, drain, sync, after))
+    return steps
 
 
-def packets(c: Design, head: bool) -> list[Transfer]:
-    if head:
-        return projection(c, 8192, [26] + [25] * 19, 128, head=True)
-    width = [26, 26, 26, 25, 25]
-    stages = [Transfer(22, 32)]  # layer metadata at the front of the first stripe
-    stages += projection(c, 8192, [20, 20], 160 + 320)  # rotary, seed with current KV
-    tick = max(c.tick, 8 + ceil(256 / c.ghz) + ceil(70 / c.ghz))
-    # K(i), V(i-2). Read, score, value product and online merge are
-    # pipelined. The last merge takes another tick with no external read.
-    for i in range(130):
-        pages = 64 * (int(i < 128) + int(i >= 2))
-        stages.append(Transfer(pages, tick, tick + 160 if i == 129 else 0))
-    stages += projection(c, 2048, width, 128 + c.reduce())
-    stages[-1] = stages[-1]._replace(reduce=True)
-    stages += projection(c, 8192, [26] * 4 + [24] * 5, 160)
-    stages += projection(c, 7168, width, 128 + c.reduce())
-    stages[-1] = stages[-1]._replace(reduce=True)
-    return stages
+def layer(c: Design) -> list[Packet]:
+    data = [Packet("meta", META, 64, c.norm)]
+    data += dense(c, "qkv", 8192, 1280)
+    # Four groups of eight requests. K at i, V at i+2. After 128
+    # cache packets, process the four masked tails from local storage.
+    for i in range(135):
+        pages = 32 * (int(i < 128) + int(2 <= i < 130))
+        data.append(Packet("kv", pages, c.tick, 192 if i == 134 else 0))
+    data += dense(c, "out", 1024, 8192)
+    data += dense(c, "gate", 8192, 7168)
+    data += dense(c, "down", 3584, 8192)
+    return data
 
 
-def stream(c: Design, phase: int, steps: list[Transfer]) -> tuple[int, list[int], list[int]]:
-    """Return duration, write-start times and last use of each stripe.
+class Trace(NamedTuple):
+    elapsed: int
+    opens: dict[int, int]
+    writes: list[int]
+    reads: list[int]
+    stalls: int
 
-    Advance the producer up to the last stripe needed by the next packet.
-    Its earliest write depends only on the previous write and the previous
-    occupant of the same slot. Both times are known at this point.
+
+def stream(c: Design, phase: int, packets: list[Packet]) -> Trace:
+    """Emit actual times. The reader and the DRAM path share a ring of SRAM banks.
+
+    Finish a whole stripe before using it. Delay the return of each credit
+    until after the packet's last read, including any partial final stripe.
+    The producer may run ahead during a reduction after the refresh ends.
     """
-    total = sum(x.pages for x in steps)
-    rows = openings(phase, ceil(total / PORTS))
-    resume = 0
+    if c.span not in (16, 32) or not 0 <= c.advance <= c.act:
+        raise ValueError("bad row geometry or overlap")
+    opens: dict[int, int] = {}
     writes: list[int] = []
-    free = [0] * len(rows)
-    now = cursor = 0
-    for req in steps:
+    reads: list[int] = []
+    release = [0] * c.slots
+    writer = cursor = consumer = stalls = restart = available = 0
+    for req in packets:
         first = cursor // PORTS
         cursor += req.pages
-        last = (cursor - 1) // PORTS
-        if last - first >= c.slots:
-            raise ValueError("one packet needs more stripe slots")
-        for s in range(len(writes), last + 1):
-            credit = free[s - c.slots] + 2 if s >= c.slots else 0
-            next_issue = writes[-1] + c.transfer if writes else 0
-            if resume or rows[s]:
-                # No overlap. ACT waits for the previous transfer, any
-                # intervening refresh, and a free destination in SRAM.
-                writes.append(max(resume, credit, next_issue) + c.act)
-                resume = 0
-            else:
-                writes.append(max(credit, next_issue))
-        done = max(now, writes[last] + c.transfer + 2) + req.duration
-        for s in range(first, last + 1):
-            free[s] = done
-        now = done + req.tail
-        if req.reduce:
-            resume = now - c.reduce() + 33 * c.refresh
-    return max(now, resume), writes, free
+        limit = ceil(cursor / PORTS)
+        if limit - first > c.slots:
+            raise ValueError("packet too large for FIFO")
+        for stripe in range(len(writes), limit):
+            slot = stripe % c.slots
+            credit = release[slot] + 2 if stripe >= c.slots else 0
+            if not stripe or restart or (phase + stripe) % c.span == 0:
+                start = max(credit, restart, available, writer - c.advance)
+                opens[stripe] = start
+                available = start + c.act
+                restart = 0
+            issue = max(credit, writer, available)
+            writes.append(issue)
+            writer = issue + c.burst
+        ready = writer + 2 + c.delivery if req.pages else 0
+        stalls += max(0, ready - consumer)
+        start = max(consumer, ready)
+        reads.append(start)
+        consumer = start + req.hold
+        if req.pages:
+            for stripe in range(first, limit):
+                release[stripe % c.slots] = consumer
+        consumer += req.drain
+        if req.exchange:
+            gap = req.exchange if req.name == "logits" else 37 * c.refresh
+            restart = consumer + gap
+            consumer += req.exchange + req.after
+    return Trace(max(consumer, restart), opens, writes, reads, stalls)
 
 
-def replay(c: Design | None = None) -> float:
-    """Whole decode in ms. Keep the actual phase frequencies of all 80 layers."""
+class Time(NamedTuple):
+    layer_min: int
+    layer_max: int
+    head: int
+    gathers: int
+    stalls: int
+    total: float
+
+
+def replay(c: Design | None = None) -> Time:
+    """Retain the larger service floor at each phase. Fixed stock clock and byte rates."""
     if c is None:
         c = Design()
-    layer = packets(c, False)
+    ops = layer(c)
 
     @lru_cache(None)
-    def elapsed(start: int) -> int:
-        return stream(c, start, layer)[0]
+    def body(phase: int) -> tuple[int, int]:
+        trace = stream(c, phase, ops)
+        return trace.elapsed - 2 * c.reduction(), trace.stalls
 
-    ns = 660_000 + 80 * 5_000
-    scales = openings(171_600 + 2004, 2)
-    ns += sum(scales) * c.act + 2 * c.transfer + 2  # both tables and final norm
-    ns += 32 * (c.act + c.transfer) + c.reduce() + 128  # input lookup and distribution
-    for i in range(80):
-        ns += elapsed(2145 * i % LINE) + c.act + c.transfer  # separate, masked append
-    return (ns + stream(c, 171_600 % LINE, packets(c, True))[0]) / 1e6
+    bodies, stalls = zip(*(body(i * STRIPES % c.span) for i in range(80)), strict=True)
+    logits = dense(c, "logits", 8192, 16064)
+    gathers = sum(op.exchange for op in logits)
+    end = stream(c, 80 * STRIPES % c.span, logits).elapsed - gathers
+    # The core models 16,032 outputs. The replay moves a padded shard of 16,064.
+    peak = 14 * 8192
+    compute = 26112 * 4096 * 64 / (peak * 0.7) + 4096 * 32 * 1024 * 4 / (peak * 0.6)
+    read = 34308 * 4096 / 1600 + c.act
+    sync = 2 * (14 * c.hop + 2 * 7 / 8 * 524288 / 230.4)
+    head = max(16032 * 8192 * 64 / (peak * 0.7), 16032 * 8192 / 1600 + c.act)
+    time = 660000 + 80 * 5000 + sum(max(b, compute, read) for b in bodies)
+    time += 80 * max(sync, 2 * c.reduction()) + max(head, end) + gathers
+    time += 4 * (1 + c.append_reads) * (c.act + c.burst + 32) * 80
+    time += 32 * (c.act + c.burst + 16) + c.reduction() + 3 * (c.act + c.burst) + 1024
+    return Time(min(bodies), max(bodies), end, gathers, sum(stalls), time / 1e6)
 
 
 if __name__ == "__main__":
-    for label, case in [
-        ("nominal", Design()),
-        ("0.8 Gb/s", Design(transfer=40)),
-        ("41 ns", Design(transfer=41)),
-        ("150 ns refresh", Design(refresh=150)),
-        ("110 ns both", Design(act=110, refresh=110)),
-        ("three slices", Design(slices=3)),
-        ("85% payload", Design(payload=0.85)),
-        ("1.95 GHz", Design(ghz=1.95)),
-        ("eight slots", Design(slots=8)),
+    for case in [
+        Design(),
+        Design(burst=17),
+        Design(append_reads=1),
+        Design(slots=24),
+        Design(hop=200),
+        Design(act=120, refresh=120),
+        Design(tick=208),
+        Design(tick=224),
+        Design(span=16, advance=80),
+        Design(span=16, advance=80, burst=18),
+        Design(span=16, advance=80, burst=18, append_reads=1),
+        Design(span=16, advance=80, burst=19),
     ]:
-        print(f"{label:16} {replay(case):.6f} ms")
-    print("Sites per half-wafer row", wafer_rows(), "total", 2 * sum(wafer_rows()))
-    for title, ops in [("arrays", ARRAY), ("lines", LINKS)]:
-        print(f"{title} {ops} slots {ceil(ops / BLOCK)} sweeps {sweep_ns(ops) / 1e9:.6f} s")
-    for stacks, depth, side in [(4, 4, SIDE), (8, 3, 6672), (4, 4, 8436), (4, 4, 8144)]:
-        a = (side / 1000) ** 2
-        print(f"TP{stacks}, {depth} planes, {side} um side")
-        tests = [
-            ("before test", 0),
-            ("serial", screen(a, 1 + 2 * depth)),
-            ("flat", 10),
-            ("three blocks", screen(a, 3)),
-            ("eight ports", screen(a, 1 + 2 * depth / 8 + depth / 100)),
-            ("all ports", screen(a, 1 + 2 * depth / (8 * depth) + depth / 100)),
+        print(case, replay(case))
+    print("Half-wafer", wafer_rows(), "whole sites", 2 * sum(wafer_rows()))
+    for name, ops in [("memory", ARRAY), ("interface", LINKS)]:
+        print(name, ops, ceil(ops / BLOCK), sweep_ns(ops))
+    print("stacks, side, sites, fee | selected, free, six, eight, serial, $10, per-plane, 5 mm")
+    for stacks, side, fee in [(4, 8124, 0.58), (8, 5784, 0.47), (8, SIDE, 0.53)]:
+        area = (side / 1000) ** 2
+        sites, selected = bill(area, stacks=stacks, test=fee)
+        costs = [
+            bill(area, stacks=stacks, test=charge)[1]
+            for charge in (0, screen(area), screen(area, 2.04), screen(area, 9), 10)
         ]
-        for label, fee in tests:
-            for independent, lost in ((False, 3), (False, 5), (True, 3)):
-                sites, usd = bill(
-                    a, depth, stacks=stacks, edge=lost, independent=independent, test=fee
-                )
-                print(
-                    f"  {label:13} {fee:.2f} edge {lost} sites {sites} "
-                    f"independent {independent!s:5} USD {usd:.2f}"
-                )
-    for label, side in [
-        ("nominal", enclosure()),
-        ("previous density", enclosure(density=16 * 1.3 / 37.47)),
-        ("full die", enclosure(fraction=1)),
-        ("4 um pitch", enclosure(pitch=4)),
-        ("prior controllers", enclosure(logic=5)),
-        ("controllers at 2x", enclosure(logic=10)),
-        ("10% MAC tax", enclosure(logic=3.575)),
-        ("extra network", enclosure(logic=6.6)),
+        costs += [
+            bill(area, stacks=stacks, test=fee, independent=True)[1],
+            bill(area, stacks=stacks, test=fee, edge=5)[1],
+        ]
+        print(stacks, side, sites, fee, "|", *(f"{v:.2f}" for v in [selected, *costs]))
+    for side in [
+        enclosure(),
+        enclosure(density=16 * 1.3 / 37.47),
+        enclosure(fraction=1),
+        enclosure(pitch=4),
+        enclosure(extra=5),
+        enclosure(extra=1.01),
+        enclosure(extra=1.25),
     ]:
-        print(f"{label:18} {side} um, USD {bill((side / 1000) ** 2)[1]:.2f}")
+        print(side, bill((side / 1000) ** 2))

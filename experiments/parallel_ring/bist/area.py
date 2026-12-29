@@ -43,8 +43,8 @@ def count(module: str, cells: dict[str, Decimal]) -> Decimal:
 
 if __name__ == "__main__":
     lib = areas()
-    total = count("ring_timer", lib) + 32 * count("ring_lane", lib)
+    total = count("ring_timer", lib) + 8 * count("ring_lane", lib)
     gross = total * Decimal("1.10") / Decimal("0.40")
-    print(f"One timer and 32 lanes: {total:.6f} um^2, with placement allowance {gross:.6f} um^2")
+    print(f"One timer and 8 lanes: {total:.6f} um^2, with placement allowance {gross:.6f} um^2")
     if gross > 160000:
         raise ValueError("Over the 0.16 mm^2 allocation")

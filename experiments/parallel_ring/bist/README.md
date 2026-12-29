@@ -4,29 +4,26 @@
 [Command reference](oracle.cc) · [Fault checks](check.v) ·
 [Mapping](map.sh) · [Area audit](area.py)
 
-Can one tester site screen the memory on a four-plane stack in
-**2.297 s**? In a fixed-slot model it can, with **0.419 s** to spare
-across the array and interface phases. The stack also gets 7.920 s
-for logic and external I/O. The timer below does not schedule that
-part. All three are occupancy budgets, with no credit for early exit.
+The eight-port card budgets **5.4222 s** for the memory test.
+The schedule below uses **4.7419 s**, leaving about 680 ms.
+The price also buys 3.9482 s for logic and external I/O. The RTL
+does not schedule the latter. Failures latch without early exit.
 
-The comparison uses the tester policy in
-[#455 at b4c47c3](https://github.com/strongkeep-debug/lamport/blob/b4c47c31f18d5536fa29def375fbe696733c4492/experiments/split_rows/screen/README.md).
-Thanks for the coordinate and wire checks and for separating the
-interface allowance. This implementation drives 32 ports with one
-sequencer, staggers the selected plane across ports and keeps the
-full-width address and data tests on the logic die.
+This extends the [previous controller in #460](https://github.com/Neutize/lamport/tree/458293df19bc6f2ac354dd13e6a1a96485d38489/experiments/parallel_ring/bist).
+Thanks to [#455](https://github.com/strongkeep-debug/lamport/tree/a44a3d53fa25b9ec4738a0eceaf2b5602c0e0bc0/experiments/split_rows)
+for the coordinate and walking-line checks and for separating the
+interface allowance. The new order issues six page operations per
+array slot across eight buses. It tests both active and quiet peers.
 
 ## Contract with the memory controller
 
-Use a 500 MHz clock. On `issue`, each port selected by `mask` accepts
-one 4 KiB command. Port `p` addresses plane `(rotation + p) % 4`.
-Divide `page` by 36 for the physical row, taking the remainder as
-the mirrored pair within that port. Thus each port names all 46,440
-pages of a plane including spare rows. Every all-port slot addresses
-eight ports per plane, four in each horizontal band. No two commands
-share a vertical bus. At full rate the burst demand is 2,048 GB/s,
-half the raw bus budget used for decode.
+Use a 500 MHz clock. On `issue`, port `p` with `mask[p]` set accepts
+one 4 KiB command to plane `(rotation + p) % 4`. Add the port's
+two-bit `offsets` field to `page`. Divide by 64 for the physical
+row. The remainder names a pair of banks on opposite sides of the
+bond field. Each port visits all 92,928 pages per plane, including
+the spares. No two enabled lanes share a bus. Eight lanes at one
+beat every 2 ns need 512 GB/s, a quarter of raw decode bandwidth.
 
 | Ticks | Elapsed time | Work |
 | --- | ---: | --- |
@@ -44,46 +41,55 @@ the RTL. The memory port has to meet this fixed latency.
 
 ## Operations
 
-1. Run a six-element march. Write the background, sweep up reading
-   and inverting, sweep up reading and restoring, repeat those two
-   sweeps downwards, then read the background. Each read/write pair
-   stays at one address. This is ten accesses per page. Use all-zero
-   and alternating-bit backgrounds and perform both passes twice.
-2. Write a tag on **all** pages before reading any. Each 64-bit word
-   holds a 32-bit tag and its complement. Concatenate the page (16),
-   port (5), plane (2), beat (5) and word index (4). Invert and repeat.
-   Aliased addresses that map to the same storage can no longer
-   silently return the one uniform background.
-3. Walk a one and a zero separately over the 1,024 lines, writing
-   and reading page zero of each port and plane. Only that port is
-   enabled. Then write and read all ports together for each rotation
-   and polarity. For a given line the first 16 beats are the bits of
-   `1024 × port + line`, low first. The other 16 are their complements.
-   This gives 32,768 distinct signatures, each with 16 ones. A wired-AND
-   or wired-OR between unequal lines changes at least one sample in
-   a simple digital read-path model.
+Take three consecutive pages per port. Visit them in four slots,
+resting ports (0,1), (2,3), (4,5), (6,7) respectively. Shift the
+rest pairs by one port on odd runs, including (7,0). Each port
+rests once and visits the pages in order. For a descending sweep,
+reverse the rotations, groups and page ordinals. For a read/write
+pair keep the mask and address unchanged until the write completes.
+Across both shifts, each ordered pair of different ports has at
+least one slot with the first active and the second resting.
 
-Four marches plus tags use `44 × 4 × 36 × 1290` slots. The walk uses
-`32 × 4 × 2 × 1024 × 2`, the simultaneous signatures another 16.
-After each 65,536 slots or the end of either phase, issue a full
-refresh sweep. Each group refreshes the same row, plane and half
-of the pairs on all ports, as in decode. Spend 50 ticks on each
-of 10,320 groups. The longest gap between equivalent group refreshes
-is `65536 × 200 + 10320 × 100` ns or **14.1392 ms**, below 32 ms.
+1. Start with a full background write. Read and invert, then read
+   and restore, in separate ascending sweeps. Repeat those two
+   sweeps downwards and finish with a read. That is ten accesses
+   per page. Alternate zeros and a checkerboard across four runs.
+2. Write address tags on every page before reading any. A 64-bit
+   piece holds a 32-bit tag and its inverse. Concatenate zero (1),
+   page (17), port (3), plane (2), beat (5) and piece (4). Repeat
+   with the polarity reversed. This distinguishes storage aliases
+   that would return the same uniform word.
+3. On each port and plane, walk one and zero over all 1,024 data
+   lines. Write and read page zero in isolation. Then enable all
+   ports, writing and reading all rotations and both polarities.
+   On a line the even beats carry `1024 × port + line` bit by bit
+   from least significant to most significant, zero extended to
+   16 bits. Each odd beat is the inverse of its preceding beat.
+   This gives 8,192 distinct signatures of weight 16. A digital
+   wired-AND or wired-OR between unequal lines changes a sample.
+
+Four marches and two write/read tag passes take
+`44 × 4 × 8 × 92,928 / 6` slots. The walks take
+`8 × 4 × 2 × 1,024 × 2` and the simultaneous signatures take 16.
+Issue a full sweep after each 72,000 commands and any remaining
+partial block in each phase. Use 50 ticks per group for two
+half-rows on each plane and all 1,452 physical rows. The largest
+interval between equivalent refreshes is
+`72,000 × 200 + 11,616 × 100` ns, or **15.5616 ms**.
 
 | Work | Slots | Sweeps | Seconds | Allowance |
 | --- | ---: | ---: | ---: | ---: |
-| Arrays | 8,173,440 | 125 | 1.763688 | 1.979981 |
-| Interfaces | 524,304 | 9 | 0.114149 | 0.316797 |
-| Total | 8,697,744 | 134 | 1.877837 | 2.296778 |
+| Arrays | 21,807,104 | 303 | 4.713386 | 5.264271 |
+| Interfaces | 131,088 | 2 | 0.028541 | 0.157928 |
+| Total | 21,938,192 | 305 | 4.741926 | 5.422200 |
 
-Holding refresh fixed, 226 ns per command takes 1.976197 s for
-the arrays. At 227 ns it takes 1.984371 s and misses that budget.
-This sensitivity changes the slot duration in [ring.py](../ring.py).
-The actual timer uses 200 ns. Refresh current, thermal limits,
-power-on training and timing across the stack still need measurement.
-In particular, symmetrical faults on write and read can cancel.
-This is not a production coverage claim.
+Counts include the 130,842,624 enabled-port accesses during
+the array phase. At 225 ns per slot the arrays take 5.258563 s.
+At 226 ns they take 5.280370 s and miss the budget. This control
+in [ring.py](../ring.py) keeps refresh time constant. The actual
+timer uses 200 ns. Analog faults, repair, training time and
+thermal limits need measurement. Some symmetric write and read
+faults can cancel. The simulation cannot establish production yield.
 
 ## Reproduce in a scratch directory
 
@@ -108,18 +114,17 @@ c++ -std=c++17 -O2 -I. -I"$pkg/share/include/backends/cxxrtl/runtime" oracle.cc 
 ./oracle
 ~~~
 
-* [check.v](check.v) exercises a 1,024-bit lane and one memory
-  model at port 19 with the real slot, two pages per plane, a block
-  every seven commands and three refresh groups. It checks 352 array
-  commands and 51 sweeps through the transition to the serial walk.
-  A second instance checks 5,127 cases, including the 1,024 possible
-  single-bit read corruptions, a lost acknowledgement and a missing
-  data beat. It also checks that a disabled lane ignores bad inputs.
-* [oracle.cc](oracle.cc) checks the full-size order at command
-  boundaries against independent loops. It checks **8,173,440 array
-  and 524,304 interface slots**, both end markers and the idle mask
-  after retirement. This runs one clock per command, skipping the
-  fixed delay and refresh clocks that the first test covers.
+* [check.v](check.v) drives port 5 with three pages per plane,
+  blocks of eight commands and three refresh groups. It checks 704
+  slots and 88 sweeps before the serial walk. A separate instance
+  exercises 3,591 lane cases including all 1,024 single-bit read
+  corruptions, a missing acknowledgement and a missing data beat.
+  The disabled lane ignores bad inputs.
+* [oracle.cc](oracle.cc) steps the synthesized command sequencer
+  at full geometry, one edge per command. Independent loops check
+  all 21,938,192 slots, port masks, per-port page offsets, rotations,
+  end markers and retirement. The shorter RTL test above checks
+  the intervening clock cycles and refresh timing.
 
 ## Predictive area
 
@@ -151,23 +156,21 @@ for a native build. Different builds or mapping options can change area.
 
 | Module | Cells | Cell area, µm² | Multiplicity |
 | --- | ---: | ---: | ---: |
-| Shared timer including order | 880 | 79.169400 | 1 |
-| Lane with variable port number | 16,275 | 1,697.432760 | 32 |
+| Shared timer including order | 1,038 | 91.489500 | 1 |
+| Lane with variable port number | 16,278 | 1,699.765560 | 8 |
 
-One stack needs **54,397.01772 µm²** of mapped cells. At 40%
-utilization and another 10% overhead that gives 149,591.80 µm².
-Charge **0.16 mm²**. This allowance requires at least 37.4%
-utilization for that overhead. It excludes clock tree and detailed
-wiring verification. The test runs at half the data beat rate of
-decode. No delay, signoff power or process equivalence to a foundry
-N7 library is implied.
+Cell area is **13,689.61398 µm²**. At 40% utilization plus
+10% overhead, the estimate is 37,646.44 µm². Keep the original
+**0.16 mm²** allowance. It leaves room for implementation costs,
+although neither the clock tree nor physical routes have been
+verified. These are predictive cells, with no timing or foundry
+equivalence claim.
 
-The mapping check reimports the Liberty cell functions. Yosys
-proves 209 timer and 4,613 lane equivalence points with no remaining
-points. Induction checks that the circuits stay in agreement once
-synchronized. It does not establish initial synchronization. The
-last two commands compile the mapped lane with the original timer
-and repeat the reset and fault tests.
+The mapping check reimports Liberty functions. Yosys proves
+227 timer and 3,973 lane points with zero unproven. Induction
+checks continuing agreement after synchronization. The simulation
+exercises reset and injected faults. The last two commands run
+the same testbench on the mapped lane with the RTL timer.
 
 For the [ASAP7](https://github.com/The-OpenROAD-Project/asap7) process and library, see
 [Clark et al., Microelectronics Journal 53, 105–115 (2016)](https://doi.org/10.1016/j.mejo.2016.04.006)

@@ -1,8 +1,8 @@
 schema: machine-v1
-name: n7-parallel-ring
-description: "A TP4 square with a shared 32-port memory bus per stack and two opposite ring streams"
+name: n7-octet
+description: "Eight stacks with eight 1024-bit ports each. Four memory planes share one data path per port."
 cost_kind: layerwise
-device_count: 4
+device_count: 8
 source:
   confidence: assumed
   ref: >-
@@ -11,16 +11,16 @@ source:
     leaves the card. All payload pages use the bonded tier.
 device:
   paths:
-    - {id: local, read_bytes_per_s: 11264GB/s, latency_ns: 5}
-    - {id: stack, read_bytes_per_s: 3456GB/s, latency_ns: 100}
+    - {id: local, read_bytes_per_s: 10240GB/s, latency_ns: 5}
+    - {id: stack, read_bytes_per_s: 1600GB/s, latency_ns: 100}
   tiers:
     - {name: scratch, kind: sram, path: local, capacity_bytes: 4718592, kv_formats: [bf16, fp8], uses: [scratch]}
-    - {name: stacked_dram, kind: stacked_dram, path: stack, capacity_bytes: 24347934720, kv_formats: [bf16, fp8], uses: [weights, kv]}
+    - {name: stacked_dram, kind: stacked_dram, path: stack, capacity_bytes: 12180258816, kv_formats: [bf16, fp8], uses: [weights, kv]}
   compute:
-    peak_flops_per_s: {bf16: 212.992e12}
+    peak_flops_per_s: {fp8: 114.688e12}
     efficiency: {prefill: 0.75, decode: 0.7, attention: 0.6}
 topology:
-  - {level: card, devices: 4, bytes_per_s: 230.4GB/s, hop_ns: 200}
+  - {level: card, devices: 8, bytes_per_s: 230.4GB/s, hop_ns: 100}
   - {level: node, devices: 1, bytes_per_s: 12GB/s, hop_ns: 1000}
 capabilities:
   hal_level: 0
