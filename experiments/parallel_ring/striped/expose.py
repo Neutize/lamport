@@ -7,7 +7,7 @@ def expose(*, margin=90_000, edge=2_000_000, street=12_500, monitor=90_000):
     # Rotate the die. The origin lies at an intersection of two streets,
     # including the monitor band. Each field adds one street and the band.
     x_pitch = 6_032_000 + street
-    y_pitch = 2_784_000 + street
+    y_pitch = 2_760_000 + street
     extra = monitor + street
     assert extra % 2 == 0
     field_x, field_y = 4 * x_pitch, 11 * y_pitch + extra
@@ -35,7 +35,7 @@ def expose(*, margin=90_000, edge=2_000_000, street=12_500, monitor=90_000):
                 partial += 1
     assert 7 * field_x > radius and 6 * field_y > radius
     assert {(-x - x_pitch, -y - y_pitch) for x, y in used} == used
-    ratio = radius / (sqrt(6_032_000 * 2_784_000) + street)
+    ratio = radius / (sqrt(6_032_000 * 2_760_000) + street)
     return {
         "field_um": (field_x / 1000, field_y / 1000),
         "full": full,

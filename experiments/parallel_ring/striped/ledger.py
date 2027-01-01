@@ -11,9 +11,11 @@ from pathlib import Path
 from runpy import run_path
 
 if not __package__:
+    test_cost = run_path(str(Path(__file__).with_name("duplex.py")))["cost"]
     _plan = run_path(str(Path(__file__).with_name("layout.py")))
     DIE, HEIGHT, WIDTH = _plan["DIE"], _plan["HEIGHT"], _plan["WIDTH"]
 else:
+    from .duplex import cost as test_cost
     from .layout import DIE, HEIGHT, WIDTH
 
 
@@ -75,16 +77,14 @@ def dollars(
     return 8 * ((set_cost / n + test) / good + 0.025253 * area)
 
 
-def test_floor(area=DIE):
-    interval = 6 * area / 50
-    rate = 0.0382 * 321.943 / 218.056
-    return rate * (interval * (1 + 14 / 8) + max(interval * 0.108, 0.174))
+def test_floor():
+    return test_cost()["unrounded"]
 
 
 def study():
     variants = {
         "#455 b43a55b": (17.712, 0.37),
-        "#474 871fc43": (17.4048, 0.23),
+        "#474 7aa8149": (16.6505472, 0.23),
         "This layout": (DIE, up(test_floor())),
     }
     for label, control in [
@@ -105,16 +105,20 @@ def study():
 
 def limits():
     t = up(test_floor())
-    rival = dollars(17.4048, 0.23)
+    rival = dollars(16.6505472, 0.23)
     ours = dollars(DIE, t)
     slope = dollars(DIE, t, memory=5009) - ours
     return {
         "wafer premium to erase savings": (rival - ours) / slope,
         "140 versus 128 pro rata": dollars(DIE, t, memory=5008 * 140 / 128),
-        "extra 150 um": dollars(DIE, t, site_limit=3900),
-        "15 um actual field": dollars(DIE, t, street=0.015, site_limit=3900),
-        "3 mm actual field": dollars(DIE, t, edge=3, site_limit=3852),
-        "0.46 test price": dollars(DIE, 0.46),
+        "extra 150 um": dollars(DIE, t, site_limit=3940),
+        "15 um actual field": dollars(DIE, t, street=0.015, site_limit=3936),
+        "3 mm actual field": dollars(DIE, t, edge=3, site_limit=3888),
+        "test price to tie 474": t + (rival - ours) / (dollars(DIE, t + 1) - ours),
+        "no overlap": dollars(DIE, test_cost(0)["price"]),
+        "eight rotating masks": dollars(DIE, 0.33),
+        "cold every page": dollars(DIE, test_cost(reopen=True)["price"]),
+        "same test on 474": dollars(16.6505472, t),
     }
 
 

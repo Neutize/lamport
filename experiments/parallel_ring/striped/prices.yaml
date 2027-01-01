@@ -78,10 +78,10 @@ wafer_bonded:
         placed siblings. Show card-level loss separately. https://github.com/baichen318/accel-stack/blob/77f0b31c3ad843460f0c2ec1019294529057ba33/parameter.ini
       confidence: estimate
   layer_per_area:
-    value: 363655965.1208878
+    value: 366818190.90454775
     source:
       ref: Bytes of logical payload per square mm per wafer, before the 5 percent service reserve.
-        16 ports, two arms, 64 banks, 1456 rows, 2048 bytes, divided by a 2.784 by 6.032 mm site.
+        16 ports, two arms, 64 banks, 1456 rows, 2048 bytes, divided by a 2.760 by 6.032 mm site.
         See layout.py. The vertical BL model of Lee et al. uses 87 oxide levels. This design projects
         140, with 11 selectable columns per arm. The extra depth, sensing, selectors below the
         array and via process are unqualified. https://arxiv.org/pdf/2603.12461#page=2 https://www.asm.com/media/bmqmre3a/asmi-investor-day-2021-presentation.pdf#page=49
@@ -98,12 +98,15 @@ wafer_bonded:
         https://doi.org/10.1557/mrc.2020.77'
       confidence: estimate
   test_price:
-    value: 0.33
+    value: 0.16
     source:
       ref: Pre-yield stack screen. Taouil ATS 2010 at 0.0382 USD per tester second, CPI ratio 321.943/218.056.
-        One interval is 6 s * 16.793088/50. Allow one for logic, 14/8 for interleaved memory masks
-        and 0.108 for paths. Round the total upwards to a cent. See ledger.py and screen.py for
-        the command and cost floors. No retest or repair charge. https://pure.tue.nl/ws/portalfiles/portal/114339147/ats10.pdf#page=6
+        One interval is 6 s * 16.64832/50. One for logic, 14/16 for memory and 0.108 for links,
+        less 60 percent of the logic interval. This is the projected isolated scan share rounded
+        down by area, not measured coverage. Charge the larger of each allowance or enumerated
+        work, bound overlap by active test time and round up to cents. No retest or repair.
+        See duplex.py and TEST.md for non-overlap, coverage and power conditions.
+        https://doi.org/10.1007/s10836-006-8950-7 https://pure.tue.nl/ws/portalfiles/portal/114339147/ats10.pdf#page=6
         https://www.bls.gov/regions/northeast/data/consumerpriceindex_us_table.htm https://hsienhsinlee.github.io/MARS/pub/3dic12.pdf#page=4
         https://pdl.cmu.edu/ftp/NVM/dram-retention_isca13.pdf#page=4 https://www.issi.com/WW/pdf/43-46LQ16512A.pdf#page=104
       confidence: estimate
@@ -126,7 +129,7 @@ wafer_bonded:
       confidence: estimate
 area:
   fixed:
-    mm2: 6.9279412736
+    mm2: 6.8952307712
     source:
       ref: 'Area of support circuits, routing allowance, all landing bays and rim. Rebuilt per
         block by ledger.py. Includes the feed, control and vector modules credited to #455, 0.017
@@ -273,11 +276,11 @@ power:
         by 184.8 GB/s * 8 and round up to two decimals. https://www.prnewswire.com/news-releases/blue-cheetah-demonstrates-industry-leading-silicon-proven-die-to-die-interconnect-solution-for-chiplets-301831103.html
       confidence: estimate
   cap_w:
-    value: 98
+    value: 97
     source:
       ref: 'Thermal projection only. Take the 104 W cap at 17 C in the #455 spatial study, scale
-        by 16.793088/17.712 and round down to 98 W. See heat and via sensitivity limitations in
-        README.md. The scaled budget is independently checked on a 348 x 754 mesh with the stated
+        by 16.64832/17.712 and round down to 97 W. See heat and via sensitivity limitations in
+        README.md. The scaled budget is independently checked on a 345 x 754 mesh with the stated
         mix and inlet in stress.py. https://github.com/strongkeep-debug/lamport/blob/b43a55bb4c3f567dfca15ec93686b3b91c873939/experiments/split_rows/PROCESS.md#cooler
         https://arxiv.org/pdf/2604.08044#page=9 https://ashrae.org/file%20library/technical%20resources/bookstore/supplemental%20files/therm-gdlns-5th-r-e-refcard.pdf#page=8'
       confidence: estimate

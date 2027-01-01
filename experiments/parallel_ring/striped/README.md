@@ -1,8 +1,8 @@
-# Eleven columns per arm and four checks per memory beat
+# Four check bits and a concurrent manufacturing test
 
 [Machine](machine.yaml) · [Prices](prices.yaml) · [Sizing run](sizing.json) · [Array and power](PHYSICAL.md) · [Tests](../../../tests/python/test_striped_read.py)
 
-**$53.22 per card at 9.627486 ms/token** in the stock Lamport engine.
+**$51.29 per card at 9.627486 ms/token** in the stock Lamport engine.
 Eight identical stacks run Llama 3.1 70B with 32 concurrent requests,
 4,096 cached positions, FP8 weights, KV and compute. Each stack holds
 one KV head. This is the current design for
@@ -20,12 +20,15 @@ automatic retry. On a fault the controller must discard the
 affected decode and report the error. No recovery time is hidden
 in the score.
 
-There are two savings against the no-ECC comparison below. About
-$1.05 survives a common wafer price. The rest comes from counting
-whole dies when converting a published DDR5 unit cost into a wafer
-cost. **A premium of $237.53 per memory wafer erases the $1.05.**
-The choice of 140 vertical levels is the main physical risk. I do
-not have a quote or a qualifying process for those layers.
+The [earlier revision](https://github.com/Neutize/lamport/tree/32e932cd28c132769d28dd25a586abf190f54209/experiments/parallel_ring/striped)
+cost $53.22. I narrowed each port by 6 µm, changed the assignment
+of the power contacts and split each test sweep across all 16
+ports. A new [controller and fault check](TEST.md) tests different
+banks at neighboring ports. The detector and decode schedule stay
+the same. **$0.61 of the $0.62 difference from #474 depends on
+isolating the compute scan chain.** With serial tests the two costs
+are within two cents. Neither proposal has a qualified process
+or a quote for the projected 140-level memory.
 
 ## Reproduce
 
@@ -49,12 +52,12 @@ python -B "$q/conversion.py"
 python -B "$q/verify_sites.py"
 python -B "$q/service.py"
 python -B "$q/deadlines.py"
-python -B "$q/screen.py"
+python -B "$q/duplex.py"
 ~~~
 
 Run Python 3.11+ with assertions enabled. The engine I used is
-[137c50e](https://github.com/inferphysics/lamport/tree/137c50e3ecccaccb6a2e736987eb960794f76445)
-with this experiment added. The score script reports **53 USD, 0
+[b3b7293](https://github.com/inferphysics/lamport/tree/b3b72938dfb145e4574e77b120f690f645250b3b)
+with this experiment added. The score script reports **51 USD, 0
 of 36 silicon figures assumed, five midpoint ranges**. That count
 reflects the source tags in [prices.yaml](prices.yaml). The
 machine header is explicitly hypothetical. Many inputs are estimates.
@@ -63,7 +66,7 @@ The engine evaluates eleven points after pruning. The independent
 test invokes the engine at **all 32** points. Just one meets capacity,
 power and latency together, TP8 with 14 panels per stack. The next
 smaller compute point takes 10.208 ms. A fifteenth panel exceeds
-the 98 W limit. The 14-panel schedule leaves 0.1885 mm² of gross
+the 97 W limit. The 14-panel schedule leaves 0.0764 mm² of gross
 logic area before reaching the memory floor. The price covers
 recurring silicon, test, joining and an organic substrate estimate.
 Cooling, delivery hardware, system board, masks, development and
@@ -76,25 +79,30 @@ The other lines use [ledger.py](ledger.py) with the stated change
 applied to every column, holding each design's test price and
 site area fixed. None of these comparisons equalizes fault coverage.
 
-| Memory assumption | [#455 b43a55b][r455] | [#474 871fc43][r474] | This design |
+| Memory assumption | [#455 b43a55b][r455] | [#474 7aa8149][r474] | This design |
 | --- | ---: | ---: | ---: |
-| Submitted inputs | 57.86 | 55.66 | **53.22** |
-| All at $5,308 per memory wafer | 57.86 | 55.66 | 54.55 |
-| All at $5,008 | 56.45 | 54.28 | 53.22 |
-| $5,008 and the 0.969 loss applied twice | 58.14 | 55.90 | 54.82 |
-| $5,008 and 95% per join | 61.58 | 59.20 | 58.05 |
-| $5,008 and all eight attachments must succeed | 60.31 | 57.97 | 56.85 |
+| Submitted inputs | 57.86 | 51.91 | **51.29** |
+| All at $5,308 per memory wafer | 57.86 | 53.23 | 52.61 |
+| All at $5,008 | 56.45 | 51.91 | 51.29 |
+| $5,008 and the 0.969 loss applied twice | 58.14 | 53.46 | 52.82 |
+| $5,008 and 95% per join | 61.58 | 56.61 | 55.93 |
+| $5,008 and all eight attachments must succeed | 60.31 | 55.45 | 54.78 |
 
-The comparison prices are in `silicon/etched-rows.yaml` for #455
-and `silicon/sf7-split-rows.yaml` for #474. Pair each with the
-`machine.yaml` at the linked revision. These designs use 17.712
-and 17.4048 mm² and $0.37 and $0.23 tests, respectively. The former
-adds correction and repair. The latter removes them. Here a
-**16.793088 mm²** stack has a **$0.33** screen. With the #474 test
-price held fixed on that design, raising only this test to $0.46
-would bring this design to $54.35, behind #474 at the common rate.
-An extra 140/128 multiplier on just my memory rates gives **$55.30**.
-Whether the smaller footprint pays for the extra process steps is open.
+Use `silicon/etched-rows.yaml` for #455 and
+`silicon/sf7-split-rows.yaml` for #474 with the matching machine.
+The sites are 17.712, 16.6505472 and 16.64832 mm² respectively,
+and the test charges $0.37, $0.23 and $0.16. The first offers
+correction and repair. The second has neither protection nor
+repair. This design keeps detection. Its 42.375 µm tile leaves
+only **16.589 µm²** in the 4,440.90 µm² body allocation. That
+small margin and the need to isolate the memory tester are risks.
+
+With the same $0.16 test the #474 geometry costs **$51.30**.
+With its $0.23 test on both, this design costs **$51.89**.
+An extra $140.97 per memory wafer specific to this design erases
+the submitted difference. Even a small cost or yield disadvantage
+could change the order. Both use 140 levels. Applying 140/128
+to just my memory rates gives $53.35.
 
 ### From a finished reference unit to a wafer
 
@@ -104,7 +112,7 @@ Whether the smaller footprint pays for the extra process steps is open.
    cash cost. On the embedded 1,406 × 974 plot the $9 and $3
    lines are around y=195.5 and 272.5. A blue trace at 285.5
    gives $1.99. Use $2 to the nearest tenth. Varying this by
-   10% gives $51.00 to $55.44 for this card.
+   10% gives $49.08 to $53.49 for this card.
 2. Use the **full** 7.45 × 7.15 mm dimensions in
    [TechInsights MDHD5C20101](https://www.techinsights.com/ko/node/51799).
    Assume every geometrically complete reference die is good.
@@ -130,13 +138,14 @@ Whether the smaller footprint pays for the extra process steps is open.
    imperfect proxy for processed wafer cost. These are different
    designs and sources. Yield, amortization and packaging in the
    original cost series are uncertain. The $5,308 control retains
-   the equivalent-area convention of #455 and #474.
+   the equivalent-area convention of #455. The latest #474 also
+   uses the whole-site conversion from the earlier #460.
 
 The actual **accelerator** receives the standard edge, streets and
-yield charges. [expose.py](expose.py) exhibits every one of the
-3,912 sites billed by the stock tool. The logic wafer costs $8,576
+yield charges. [expose.py](expose.py) fits 3,952 sites. The stock
+tool bills only 3,947. The logic wafer costs $8,576
 and the two memory wafers each incur another $1,285 for joining and
-vias. The resulting $21,162 wafer set is divided by 3,912, then
+vias. The resulting $21,162 wafer set is divided by 3,947, then
 test is added before yield. Multiply the two density yields,
 one 0.969 factor, two 0.995 factors and 0.99 attachment. Apply
 $0.025253/mm² on the full area for substrate and bumps. See the
@@ -219,27 +228,13 @@ I have not established end-to-end timing on a routed part.
 
 ## Production screen
 
-[screen.py](screen.py) rotates port and bank-pair masks. One visit
-opens a group for 120 ns, then transfers eight 4 KiB pages per
-enabled port at 100 ns apiece. Every page occurs once per pass.
-Raw patterns are zero, ones, two checkerboards and address with
-its complement. A forward write and both read orders are followed
-by a reverse-write suite, then two additional writes with 32 ms
-hold and compare. There are **34 passes**, 12 descending. A
-full refresh follows at most 4,096 visits. Outside the holds
-the resulting gap is at most 5.16608 ms. Each hold uses two
-sweeps in the same order exactly 32 ms apart.
-
-Budget 2.0930816 seconds plus 0.59328 ms for isolated alarm probes.
-The tester time floor uses [Taouil et al., `IV-A](https://pure.tue.nl/ws/portalfiles/portal/114339147/ats10.pdf#page=6)
-with the [#455 time allocation][process]. At six seconds per
-50 mm² the logic interval is 2.01517056 s. Charge 14/8 intervals
-for memory, above the enumerated work, and 10.8% for paths with
-a 174 ms minimum. At $0.0382/s times [321.943/218.056 CPI-U](https://www.bls.gov/regions/northeast/data/consumerpriceindex_us_table.htm)
-this costs $0.324824, rounded up to **$0.33 per stack**. The
-script checks command counts, mask order and time. It does not
-establish production fault coverage, a physical tester rate
-or the cost of retest.
+[Timing, fault model, RTL and reproduction](TEST.md). For any
+two distinct port and bank-pair positions in one group, each
+can be written with the other closed, followed by a compare
+before overwrite. This covers a specific single-disturbance model.
+The test misses failures that require an entire port idle. The
+[earlier rotating test](screen.py) is still available. Pricing
+its $0.33 charge on this smaller layout gives $52.76.
 
 ## Credits
 
@@ -254,10 +249,10 @@ and [#460](https://github.com/inferphysics/lamport/pull/460)
 informed the attention and tester work. The two YAML files
 derive parameters from the Apache-2.0 #455 inputs. Their headers
 identify the modifications. This revision adds the 11-column
-placement, striped detector, pricing bounds and independent
-power, contact, timing and coverage checks.
+placement, striped detector, pricing bounds, contact placement,
+concurrent screen and independent timing and coverage checks.
 
 [r455]: https://github.com/strongkeep-debug/lamport/tree/b43a55bb4c3f567dfca15ec93686b3b91c873939/experiments/split_rows
-[r474]: https://github.com/inferphysics/lamport/tree/871fc43fee2ed50e8ed2824cc815d6d97062df6f/experiments/sf7_split_rows
+[r474]: https://github.com/inferphysics/lamport/tree/7aa8149b28e601581dceb0380bcad8b6a73ad1b1/experiments/sf7_split_rows
 [schedule]: https://github.com/strongkeep-debug/lamport/blob/b43a55bb4c3f567dfca15ec93686b3b91c873939/experiments/split_rows/README.md#schedule
 [process]: https://github.com/strongkeep-debug/lamport/blob/b43a55bb4c3f567dfca15ec93686b3b91c873939/experiments/split_rows/PROCESS.md#test-time

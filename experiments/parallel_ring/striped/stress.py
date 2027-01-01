@@ -57,16 +57,17 @@ def change_dram(total):
 
 
 def intervals():
-    # x, y, width and height. Center panels in occupied ports.
+    # The first and last panels leave 100 um outside for the side PHY.
     panels, banks, phys = [], [], []
     for i in range(16):
-        x, y = 24 + i % 4 * 684, 24 + i // 4 * 1496
+        x, y = 24 + i % 4 * 678, 24 + i // 4 * 1496
         if i in (5, 10):
-            banks.append((x + 142, y + 548, 400, 400))
+            banks.append((x + 139, y + 548, 400, 400))
             continue
-        panels.append((x + 101.7, y + 222.688, 480.6, 1050.624))
+        left = (100, 98.7, 98.7, 97.4)[i % 4]
+        panels.append((x + left, y + 222.688, 480.6, 1050.624))
         for offset in (104, 1292):
-            banks.append((x + 142, y + offset, 400, 100))
+            banks.append((x + 139, y + offset, 400, 100))
     for i in range(6):
         for offset in (24, W - 124):
             phys.append((offset, 232 + i * 960, 100, 600))
@@ -271,14 +272,14 @@ def study(pitch, extra=False):
     scenarios = [
         ("model", loads()),
         ("trace", change_dram(base + trace["dram_w"])),
-        ("cap", change_dram(98)),
+        ("cap", change_dram(97)),
         ("stress", loads(stress=True)),
     ]
     if extra:
         scenarios.extend(
             [
                 ("all_opens", change_dram(base + trace["charge_all_w"])),
-                ("scaled", loads() * (98 / loads().sum())),
+                ("scaled", loads() * (97 / loads().sum())),
                 ("even", loads(stress=True, share=0.501)),
                 ("unbalanced", loads(stress=True, share=1.0)),
             ]

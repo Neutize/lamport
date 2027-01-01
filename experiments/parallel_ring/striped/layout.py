@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from math import exp, floor, log, sqrt
 
-WIDTH = 684
+WIDTH = 678
 BAND = 187
 HEIGHT = 8 * BAND
 LEVELS = 140

@@ -9,11 +9,11 @@ logical and geometric tests. They do not establish manufacturability.
 
 ## The read path
 
-One port occupies 684 × 1,496 µm. Eight bands run along its length.
+One port occupies 678 × 1,496 µm. Eight bands run along its length.
 Each 187 µm band has 12 µm for through connections, 12 µm for payload
 contacts and 163 µm for the array. On both wafers, each of 64 sense
 positions has two arms of eleven columns. Four positions share a
-42.75 µm tile. Take the 238 nm half-column, 100 nm transverse pitch
+42.375 µm tile. Take the 238 nm half-column, 100 nm transverse pitch
 and 80 nm layer spacing from the AOS case of
 [Lee et al., Figs. 1, 3, 5, 6 and 9](https://arxiv.org/pdf/2603.12461).
 That case models 87 layers. This projection requires 140.
@@ -35,19 +35,19 @@ the repeated transverse taps. Each beat takes one tap from each of 64 groups in 
 active mats. Sixteen beats exhaust the first bank. A second
 bank supplies the following 16 beats. Four of those mats have
 one more group. In every mat reserve eight edge guards, giving
-1,048 taps. One tile body measures 42.75 × 104.8 µm and has
+1,048 taps. One tile body measures 42.375 × 104.8 µm and has
 29.1 µm left at each end.
 
 | Geometric condition | Use | Available |
 | --- | ---: | ---: |
-| Width of 4 × 2 × 11 columns at 476 nm | 41.888 µm | 42.75 µm |
-| Staircase straps and selects per end | 2,416 | 2,670 |
-| Both ends, control and drivers | 2,370.35 µm² | 2,488.05 µm² |
-| Body, sense, I/O and nine registers | 4,424.31 µm² | 4,480.20 µm² |
+| Width of 4 × 2 × 11 columns at 476 nm | 41.888 µm | 42.375 µm |
+| Staircase straps and selects per end | 2,416 | 2,640 |
+| Both ends, control and drivers | 2,366.33 µm² | 2,466.23 µm² |
+| Body, sense, I/O and nine registers | 4,424.31 µm² | 4,440.90 µm² |
 
 I used the peripheral area proxies of the [#455 array study][array].
 Each end takes 140 steps of 180 nm. In the remaining 3.9 µm,
-reserve one pitch and fit 15 rows of 178 feeds on 240 nm pitch.
+reserve one pitch and fit 15 rows of 176 feeds on 240 nm pitch.
 Each of 16 sets needs 140 level straps and eleven selects.
 A 120 nm contact through 11.2 µm has aspect ratio 93.3 and
 60 nm left along a step. An array opening of 40 nm at full
@@ -178,14 +178,15 @@ That provision is an estimate. This screen cannot establish
 
 ## Placement and delivery
 
-[expose.py](expose.py) rotates a 2.784 × 6.032 mm site and adds
+[expose.py](expose.py) rotates a 2.760 × 6.032 mm site and adds
 12.5 µm streets. Center a street crossing at the wafer center.
 A 4 × 11 field also has one 90 µm horizontal monitor strip and a
-second 12.5 µm cut. The 24.178 × 30.864 mm field fits the
+second 12.5 µm cut. The 24.178 × 30.600 mm field fits the
 [26 × 33 mm limit](https://www.asml.com/en/products/euv-lithography-systems/twinscan-nxe-3600d).
 Counting four corners of every pitch cell, including half streets,
-gives 68 full and 36 partial fields. The outermost of 3,912 sites
-is 91.75 µm inside the 148 mm radius. All three wafers need this
+gives 68 full and 40 partial fields. The outermost of 3,952 sites
+is 101.35 µm inside the 148 mm radius. Charge the lower count of
+3,947 from the engine. All three wafers need this
 same pattern. Partial exposures, overlay and edge processing
 need foundry agreement.
 
@@ -194,18 +195,30 @@ join offsets and 300 nm inward error at each side leave 11.5 µm
 of opening and at least 23.3 µm of rim. Of a 105 µm etch,
 30 + 2 × (7 + 11.2) = 66.4 µm are silicon and cell films.
 That leaves 38.6 µm for other layers. A stricter 150 µm radial
-clearance on this grid gives 3,900 sites and **$53.37**. With a
-3 mm edge the map yields 3,852 and **$53.95**. Use the actual
+clearance on this grid gives 3,940 sites and **$51.37**. With a
+3 mm edge the map yields 3,888 and **$51.99**. Use the actual
 counts for these sensitivities instead of the area estimates.
 
 [contacts.py](contacts.py) assigns 306 signal positions, including
-26 controls, on a staggered 39 × 74 grid. A 69.4 µm transverse
+26 controls, on a staggered 38 × 74 grid. A 69.4 µm transverse
 pitch and 40 µm stagger keep 80 µm minimum spacing. There are
-1,290 incoming pillars per polarity. Each band has 56 via
+1,253 incoming pillars per polarity. Each band has 56 via
 sites at 12 µm pitch. After signals there are 3,431 per polarity.
 The longest assigned Manhattan reach between signal endpoints is
-141 µm. This is a point assignment only. Signal escape, isolation,
+140.3 µm. This is a point assignment only. Signal escape, isolation,
 skew and the separate voltage domains still need routing.
+
+I moved the east and west signal groups three columns inwards
+and used alternate positions 7 to 31 in the first row for
+control pairs. This frees the outer three columns on each side
+for power and return. On the 16 µm mesh a trial with side groups
+flush to the edges and control pairs 1, 4, ..., 37 put the peak
+incoming current at the cap at 162.76 mA. The selected assignment
+reduces that to 148.93 mA at the expense of longer signal escape.
+To reproduce the trial on this same die, remove the 3 from the
+start of the `x` assignment in `pillars` and change `7 + 2 * i`
+to `1 + 3 * i`. The signal-to-via reach above omits routing from
+those vias to the PHY.
 
 ## DC and temperature
 
@@ -247,8 +260,8 @@ route remains open.
 
 The selected power is 19.25 + 114.688 × 0.45 + 8 ×
 (1.6 × 0.9856 + 8.192 × 0.143 + 0.1848 × 1.22) = **94.6506 W**.
-Scale the [104 W comparison][cool] by 16.793088/17.712 and
-round down to **98 W**. This is a limit on internal device
+Scale the [104 W comparison][cool] by 16.64832/17.712 and
+round down to **97 W**. This is a limit on internal device
 power. The local delivery loss is added separately as heat.
 
 Apply 17 °C coolant and 3.8 mm² K/W cooler plus joint. Use
@@ -271,12 +284,12 @@ the plate. The [tests](../../../tests/python/test_striped_read.py)
 also solve a small instance by direct dense elimination and
 compare a uniform load to a one-dimensional analytic answer.
 
-| 348 × 754 cells | Internal W | Loss W | Drop mV | Peak pillar mA | Peak via mA | Peak °C | No via credit °C |
+| 345 × 754 cells | Internal W | Loss W | Drop mV | Peak pillar mA | Peak via mA | Peak °C | No via credit °C |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Model | 94.65 | 4.62 | 41.06 | 148.39 | 61.33 | 73.65 | 75.74 |
-| Command counts | 96.08 | 4.71 | 41.41 | 150.52 | 62.42 | 75.58 | 77.81 |
-| All remaining headroom to memory | 98.00 | 4.84 | 41.89 | 153.38 | 63.90 | 78.18 | 80.60 |
-| Continuous raw transfer and refresh | 103.83 | 5.23 | 43.32 | 162.07 | 68.36 | **86.11** | **89.11** |
+| Model | 94.65 | 4.65 | 41.58 | 145.32 | 61.83 | 74.23 | 76.36 |
+| Command counts | 96.08 | 4.74 | 41.94 | 147.45 | 62.92 | 76.18 | 78.45 |
+| All remaining headroom to memory | 97.00 | 4.80 | 42.17 | 148.83 | 63.62 | 77.44 | 79.81 |
+| Continuous raw transfer and refresh | 103.83 | 5.27 | 43.88 | 159.03 | 68.82 | **86.84** | **89.89** |
 
 The count-based line uses [service.py](service.py), including
 all 1,028 wires at 1.1264 pJ/bit, refresh and unused rows
@@ -288,13 +301,13 @@ rises to 18.4793 W and breaks the internal cap. The last line
 imposes raw bandwidth throughout the entire period even during
 refresh and compute stalls.
 
-On the 174 × 377 grid the model and cap peaks are 73.38 and
-77.89 °C. Raising the cooler resistance to 5.0 at the cap gives
-86.67 °C. Even a steady solution below 85 °C needs a transient
+On the 172 × 377 grid the model and cap peaks are 73.96 and
+77.16 °C. Raising the cooler resistance to 5.0 at the cap gives
+85.93 °C. Even a steady solution below 85 °C needs a transient
 and local hot-spot check. For a single branch whose resistance
 drops 20%, the baseline current divided by 0.8 bounds the
 changed current under constant total loads. The cap gives
-191.72 mA and the overload 202.59 mA against the 200 mA
+186.03 mA and the overload 198.79 mA against the 200 mA
 [comparison in Table 4](https://imapsource.org/article/57291.pdf#page=7).
 This does not qualify the joints for lifetime or repeated pulses.
 

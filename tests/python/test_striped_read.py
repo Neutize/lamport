@@ -39,13 +39,13 @@ def test_wafer_conversion() -> None:
 def test_reticle_and_assembly() -> None:
     check = script("expose")
     field = check["expose"]()
-    assert field["sites"] == field["priced"] == 3912
-    assert field["full"] == 68 and field["partial"] == 36
-    assert 91.7 < field["clearance_um"] < 91.8
-    assert check["expose"](margin=150000)["sites"] == 3900
+    assert field["sites"] == 3952 and field["priced"] == 3947
+    assert field["full"] == 68 and field["partial"] == 40
+    assert 101.3 < field["clearance_um"] < 101.4
+    assert check["expose"](margin=150000)["sites"] == 3940
     assert check["cut"]() == (11500, 23300, 38600)
     incoming, vias, longest = script("contacts")["allocate"]()
-    assert longest == 141 and len(incoming[0]) == 1290 and len(vias[1]) == 3431
+    assert longest == pytest.approx(140.3) and len(incoming[0]) == 1253 and len(vias[1]) == 3431
 
 
 def test_layout_and_parity() -> None:
@@ -59,8 +59,8 @@ def test_layout_and_parity() -> None:
     for k, w in enumerate(physical):
         assert design["wire"](w, 31)[2] == k % 4
     plan = design["floorplan"]()
-    assert plan["feed_capacity"] == 2670 and plan["feed_demand"] == 2416
-    assert plan["body_spare"] == pytest.approx(55.889)
+    assert plan["feed_capacity"] == 2640 and plan["feed_demand"] == 2416
+    assert plan["body_spare"] == pytest.approx(16.589)
     t = design["timing"]
     assert 92 < t()["cycle_ns"] < 93
     assert t(extra=2)["margin_mV"] > 0 > t(c=4)["margin_mV"]
@@ -79,7 +79,7 @@ def test_commands_and_screen() -> None:
     assert test["pages_per_pass"] == 2_981_888 and test["holds"] == 2
     assert test["elapsed_s"] == pytest.approx(2.0930816)
     assert test["refresh_gap_ns"] == 5_166_080
-    assert test["elapsed_s"] + test["probe_s"] < 14 / 8 * 6 * 16.793088 / 50
+    assert test["elapsed_s"] + test["probe_s"] < 14 / 8 * 6 * 16.64832 / 50
 
 
 def test_discrete_network() -> None:
@@ -109,9 +109,9 @@ def test_discrete_network() -> None:
     np.testing.assert_allclose(solved.ravel(), np.linalg.solve(z, rhs), rtol=1e-8)
     # Uniform logic heating, insulated back, independent one-dimensional answer.
     heat = np.zeros((4, n))
-    heat[3] = 98 / n
+    heat[3] = 97 / n
     actual = mesh.temperature(heat, (), credit=0)
-    assert actual == pytest.approx(17 + 98 * (3.8 + 30 / 120) / 16.793088, rel=1e-8)
+    assert actual == pytest.approx(17 + 97 * (3.8 + 30 / 120) / 16.64832, rel=1e-8)
 
 
 def test_common_price() -> None:
@@ -119,15 +119,15 @@ def test_common_price() -> None:
     m = machine.load(HERE / "machine.yaml").data
     ledger = script("ledger")
     plan = ledger["areas"]()
-    assert plan["logic"] < plan["site"] == pytest.approx(16.793088)
+    assert plan["logic"] < plan["site"] == pytest.approx(16.64832)
     test = ledger["up"](ledger["test_floor"]())
-    assert test == 0.33
+    assert test == 0.16
     expected = ledger["dollars"](plan["site"], test)
-    assert 53.22 < expected < 53.23 and book.cost(m) == pytest.approx(expected)
+    assert 51.28 < expected < 51.29 and book.cost(m) == pytest.approx(expected)
     study = dict(ledger["study"]())
     for values in study.values():
         assert values[2] < values[1] < values[0]
-    assert 237 < ledger["limits"]()["wafer premium to erase savings"] < 238
+    assert 140 < ledger["limits"]()["wafer premium to erase savings"] < 141
 
 
 def test_every_grid_point() -> None:
@@ -215,3 +215,73 @@ def test_deadline_crossings() -> None:
     assert run(b, length=33)["tpot_ms"] > 10
     with pytest.raises(ValueError):
         run(b, banks=0)
+
+
+def test_counter_sweeps() -> None:
+    d = script("duplex")
+    result = d["coverage"]()
+    assert result == {"ordered_pairs": 65280, "events": 524288, "minimum": 1}
+    # Every decomposition recovers the original cell pair and every
+    # selected index occurs exactly once in the hardware burst order.
+    for label in range(256):
+        low, high = label & 15, label >> 4
+        x = low ^ high
+        bank = ((x << 1) & 15) | (x >> 3)
+        assert d["code"](bank ^ low, bank) == label
+    for p in range(16):
+        for k in range(8):
+            pivot = k % 4
+            for side in (0, 1):
+                banks = d["order"](p, k, side)
+                assert len(set(banks)) == 8
+                assert d["order"](p, k, side, True) == banks[::-1]
+                for n in range(8):
+                    bit = ((p >> pivot) & 1) ^ side ^ ((k >> 2) & n)
+                    base = (n << 1) | bit
+                    actual = ((base * 17) << pivot) >> 4
+                    assert banks[n] == actual & 15
+    # A disturbance that needs another *port* idle will never be
+    # sensitized in the array phase, even if a bank on it is closed.
+    for cut, side, *_ in d["moves"]():
+        assert all(d["order"](p, cut, side) for p in range(16))
+
+
+def test_raw_address_and_wires() -> None:
+    raw = script("duplex")["raw"]
+    for i in range(27):
+        # Flip each in-range address bit, including the four port bits.
+        v = 1 << i
+        port, location, pair, beat = v >> 23, (v >> 9) & 16383, (v >> 5) & 15, v & 31
+        tag = raw(port, location, pair, beat, 2, 0)
+        assert all((tag >> shift) & 0xFFFFFFFF == v for shift in range(0, 1024, 32))
+        assert tag >> 1024 == v & 15
+        assert tag ^ raw(port, location, pair, beat, 2, 1) == (1 << 1028) - 1
+    assert raw(0, 0, 0, 0, 1, 0) == int("a" * 257, 16)
+    assert raw(0, 0, 0, 1, 1, 0) == int("5" * 257, 16)
+
+
+def test_refresh_and_overlap_budget() -> None:
+    d, book = script("duplex"), script("ledger")
+    sched, prices = d["schedule"](), d["cost"]()
+    assert sched["pages"] == 42 * 16 * 4 * 32 * 1456
+    assert sched["half_passes"] == 84 and sched["trains"] == 255 and sched["holds"] == 2
+    assert sched["array"] == 1_317_790_720 and sched["max_gap"] == 5_166_080
+    assert sched["walk"] == 115_793_920 and sched["link"] == 127_940_800
+    assert sched["link"] < prices["links"] * 1e9
+    assert prices["hidden"] * 1e9 < sched["eligible"] < sched["array"]
+    plan = book["areas"]()
+    items = plan["breakdown"]
+    ratio = (60.11334 * 0.114688 + items["vectors"]) / (plan["site"] - items["rim"] - items["pads"])
+    assert d["partition"]() == pytest.approx(ratio)
+    assert 0.62 < ratio < 0.63
+    assert prices["hidden"] == pytest.approx(0.60 * prices["logic"])
+    assert d["cost"](1)["hidden"] == pytest.approx(sched["eligible"] / 1e9)
+    assert prices["elapsed"] == pytest.approx(2.7629551872)
+    assert d["cost"](0)["price"] == 0.23
+    assert d["cost"](reopen=True)["price"] == 0.18
+    assert d["cost"](power_pause=0.43)["price"] == 0.19
+    assert d["cost"](traffic=1200000000)["price"] == 0.18
+    assert 0.38 < d["threshold"]()["credit for 18 cents"] < 0.39
+    assert 0.23 < book["limits"]()["test price to tie 474"] < 0.24
+    with pytest.raises(ValueError):
+        d["cost"](-0.1)
