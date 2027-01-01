@@ -18,6 +18,7 @@ without network access. Each directory name is the model name used by Lamport.
 | `qwen-7b-chat` | `Qwen/Qwen-7B-Chat` (first-generation Qwen, text-only metadata) | `93a65d34827a3cc269b727e67004743b723e2f83` | 15,442,649,088 |
 | `qwen2-57b-a14b-instruct` | `Qwen/Qwen2-57B-A14B-Instruct` (`qwen2_moe`; 64 routed experts, top 8, one separately gated shared expert, QKV biases) | `50896d66b39f1425d63720541a66c7df13e053c0` | 114,817,317,888 |
 | `qwen3-0.6b-base` | `Qwen/Qwen3-0.6B-Base` (tied embeddings) | `da87bfb608c14b7cf20ba1ce41287e8de496c0cd` | 1,192,099,840 |
+| `qwen3-1.7b-base` | `Qwen/Qwen3-1.7B-Base` (tied embeddings) | `ea980cb0a6c2ae4b936e82123acc929f1cec04c1` | 3,441,149,952 |
 | `qwen3-30b-a3b` | `Qwen/Qwen3-30B-A3B` | `ad44e777bcd18fa416d9da3bd8f70d33ebb85d39` | 61,064,245,248 |
 | `qwen3-4b` | `Qwen/Qwen3-4B` | `1cfa9a7208912126459214e8b04321603b3df60c` | 8,044,936,192 |
 | `qwen3-8b` | `Qwen/Qwen3-8B` | `b968826d9c46dd6066d109eabc6255188de91218` | 16,381,470,720 |

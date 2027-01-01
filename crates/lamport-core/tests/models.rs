@@ -27,6 +27,7 @@ fn dense_and_moe_totals_are_exact() {
         ("qwen2-57b-a14b-instruct", 114_817_317_888),
         // Single safetensors file, with no separate output weight for the tied head.
         ("qwen3-0.6b-base", 1_192_099_840),
+        ("qwen3-1.7b-base", 3_441_149_952),
         ("qwen3-30b-a3b", 61_064_245_248),
         ("qwen3-4b", 8_044_936_192),
         ("qwen3-8b", 16_381_470_720),
