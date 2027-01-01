@@ -165,3 +165,53 @@ def test_every_grid_point() -> None:
     assert valid[0][1:3] == (8, 114.688e12) == tuple(winner["values"])
     assert winner["tpot_s"] == pytest.approx(valid[0][3], rel=1e-9)
     assert winner["cost"] == pytest.approx(valid[0][0])
+
+
+def test_receiver_and_refresh() -> None:
+    replay = script("deadlines")
+    b = replay["native_budget"]()
+    trace = replay["bound"](b)
+    counts = script("service")["audit"]()
+    assert trace["commands"] == counts["commands"]
+    assert trace["actions"] == {"open": 11200, "burst": 173802, "refresh": 7840}
+    assert trace["check_ns"] == 9
+    assert trace["max_body"] == 95090
+    assert trace["slack"] == 920
+    assert trace["stall"] == 774560
+    assert trace["tpot_ms"] == pytest.approx(9.876074, abs=0.0000006)
+    # Verify the phase bound by a different walk, labelling every refresh group.
+    slots = replay["Raster"](120, 32, 24, 16)
+    exchange = 14 * (75 + 380) + 96
+    slots.block(exchange, 49, 0)
+    per_layer = 27 + slots.body + 2 * exchange
+    last: dict[int, int] = {}
+    worst = 0
+    cursor = 0
+    for step in range(3):
+        for layer in range(80):
+            origin = step * 10_000_000 + layer * per_layer + 27
+            for start in slots.refresh:
+                for i in range(49):
+                    now = origin + start + 120 * i
+                    if cursor in last:
+                        worst = max(worst, now - last[cursor])
+                    last[cursor] = now
+                    cursor = (cursor + 1) % 11648
+    assert len(last) == 11648
+    assert worst == 15568311 and trace["refresh_ms"] == worst / 1e6
+    sparse = replay["bound"](b, count=37)
+    assert sparse["commands"] == script("service")["audit"](False)["commands"]
+    assert sparse["refresh_ms"] == 19.735635
+    assert sparse["stall"] == 889760
+
+
+def test_deadline_crossings() -> None:
+    replay = script("deadlines")
+    b = replay["native_budget"]()
+    run = replay["bound"]
+    assert run(b, hop=127)["tpot_ms"] < 10 < run(b, hop=128)["tpot_ms"]
+    assert run(b, opening=140)["tpot_ms"] < 10 < run(b, opening=141)["tpot_ms"]
+    assert run(b, opening=132, hop=100)["tpot_ms"] < 10 < run(b, opening=132, hop=110)["tpot_ms"]
+    assert run(b, length=33)["tpot_ms"] > 10
+    with pytest.raises(ValueError):
+        run(b, banks=0)

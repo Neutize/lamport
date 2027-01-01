@@ -48,6 +48,7 @@ python -B "$q/ledger.py"
 python -B "$q/conversion.py"
 python -B "$q/verify_sites.py"
 python -B "$q/service.py"
+python -B "$q/deadlines.py"
 python -B "$q/screen.py"
 ~~~
 
@@ -162,18 +163,59 @@ The 5% reserve leaves **3,705** spare pages. No increase in yield
 for using that reserve is assumed.
 
 The faster refresh schedule issues 49 groups twice per layer.
-It covers the 11,648 groups within two steps. There are 192,842
-commands including 34 opening and transfer pairs for inputs and
+Keep the refresh cursor across step boundaries. Two consecutive
+steps cover all 11,648 groups. There are 192,842 commands
+including 34 opening and transfer pairs for inputs and
 scales. A single bus takes 7.846464 ms of row and payload time.
-That excludes compute and communication. The separate finite-queue
-[replay at b43a55b][schedule] reports **9.876074 ms** for the
-inherited schedule. It already reserves eight check clocks each
-way. I used that as a constraint, with no timing credit for
-replacing the codec. I have not demonstrated end-to-end timing
-on the new physical layout. The same source reports 10.017422 ms
-if a burst takes 34 ns, or 10.054558 ms at a 150 ns ring hop.
-These cases exceed the target. Prefill and long uninterrupted
-runs to one memory wafer need their own checks.
+That excludes compute and communication.
+
+The [new slot replay](deadlines.py) uses the issue contract
+of [#455 at b43a55b][schedule]. It checks that the
+consumer releases each slot before reuse and that a fault in
+the last beat can reach the latch before the first FIFO read.
+
+### What fits in ten milliseconds
+
+The replay asks the native engine for all 80 layer floors. A
+slot holds 16 pages. Start each fill on an even clock and each
+read on an odd clock. Allow the original 8 ns of transport,
+8 ns of steering and 8 ns of checking. The sticky latch needs
+two of the last eight clocks. Even on a late fill I budget
+another two clocks before a read, then align to odd. This
+leaves **9 ns** from the latest possible fault flag to the
+earliest read. It presumes the controller gates reads on that
+flag. Both the flag distribution and the abort path need timing
+closure. There is no credit for replacing the earlier codec.
+
+The nominal 16 slots stall the producer for 774,560 ns per
+step while other work continues. The worst layer body takes
+95,090 ns. Each pair of KV writes finishes 920 ns before the
+exchange ends. Keep each engine floor wherever it exceeds
+the schedule, add 81 starts of 27 ns, charge all 18 vocabulary
+gathers and include the head and input traffic. The result
+agrees with [the reference][schedule] to a nanosecond.
+Each row changes only the stated physical timings in that
+replay. The Lamport score stays fixed.
+
+| Opening, ns | Ring hop, ns | Burst, ns | Replay, ms | Spare time in 10 ms, µs |
+| ---: | ---: | ---: | ---: | ---: |
+| 120 | 75 | 32 | **9.876074** | 123.93 |
+| 132 | 100 | 32 | 9.989726 | 10.27 |
+| 132 | 110 | 32 | 10.013526 | −13.53 |
+| 140 | 75 | 32 | 9.990034 | 9.97 |
+| 141 | 75 | 32 | 10.007588 | −7.59 |
+| 120 | 127 | 32 | 9.999834 | 0.17 |
+| 120 | 128 | 32 | 10.002198 | −2.20 |
+| 120 | 75 | 33 | 10.017068 | −17.07 |
+
+One extra burst cycle is costly because the next fill must
+start on the same parity. At a fixed 10 ms interval, time
+each refresh and compare it to the command 11,648 places
+later, including step boundaries. The longest gap is
+**15.568311 ms** with 49 groups per barrier and **19.735635 ms**
+with 37. This assumes uninterrupted decode. Prefill and idle
+need their own refresh service. These are schedule projections.
+I have not established end-to-end timing on a routed part.
 
 ## Production screen
 
