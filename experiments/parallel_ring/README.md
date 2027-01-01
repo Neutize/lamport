@@ -1,5 +1,8 @@
 # Eight ports per stack for 32 concurrent Llama decodes
 
+> For the current challenge 8 entry see the [eleven-column design](striped/README.md).
+> This page records the preceding eight-port study and keeps its reproduction commands intact.
+
 [Machine](machine.yaml) · [Silicon inputs](prices.yaml) · [Sizing run](grid.json) ·
 [Page schedule](ring.py) · [Memory test](bist/README.md) ·
 [Independent checks](../../tests/python/test_parallel_ring.py)
